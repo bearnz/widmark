@@ -1573,7 +1573,7 @@
   {
    "name": "Emerson's Pilsner",
    "type": "beer",
-   "abv": 4.9,
+   "abv": 4.8,
    "units": [
     {
      "label": "can/bottle",
@@ -1597,7 +1597,7 @@
     }
    ],
    "pour": false,
-   "source": "Woolworths"
+   "source": "manual"
   },
   {
    "name": "Epic Blue Low Carb Pale Ale",
