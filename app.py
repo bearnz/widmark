@@ -40,6 +40,17 @@ DEFAULT_SERVE_TYPES = ("beer", "cider")  # types whose serve can be set as the o
 TYPES = {"All": "", "Beer": "beer", "Cider": "cider", "Wine": "wine", "RTDs": "rtd", "Spirits": "spirit"}
 
 
+def work_area(root):
+    """The screen's usable height in pixels: on Windows the space above the taskbar, elsewhere a guess."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        rect = wintypes.RECT()
+        if ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(rect), 0):  # SPI_GETWORKAREA
+            return rect.bottom - rect.top
+    return root.winfo_screenheight() - 80
+
+
 class StateError(Exception):
     """state.json couldn't be read; it has been moved aside so nothing overwrites it."""
 
@@ -224,7 +235,27 @@ class App(tk.Tk):
         self.tabs.add(self.current, text="Current session")
         self.tabs.add(self.plan, text="Plan a session")
         self.sessions = (self.current, self.plan)
+        self.bind_all("<MouseWheel>", self._wheel)
         self._tick()
+        # Never grow past the bottom of the screen: on a short one the drink list shrinks and the
+        # estimate side scrolls instead. 40 leaves room for the title bar and borders, which Tk's
+        # sizes don't include. Open at the top, as the window grows once there are drinks.
+        self.maxsize(self.winfo_screenwidth(), work_area(self) - 40)
+        self.update_idletasks()
+        for s in self.sessions:
+            s.right.fit()
+        self.update_idletasks()
+        self.geometry(f"+{max(0, (self.winfo_screenwidth() - self.winfo_reqwidth()) // 2)}+0")
+
+    def _wheel(self, event):
+        """Scroll the area under the pointer, unless it's a list that scrolls itself."""
+        w = event.widget
+        if isinstance(w, str) or w.winfo_class() in ("Listbox", "Treeview"):
+            return
+        while w is not None and not isinstance(w, Scrolled):
+            w = w.master
+        if w is not None:
+            w.scroll(-event.delta // 120)
 
     def _build_profile(self):
         box = ttk.LabelFrame(self, text="Profile", padding=8)
@@ -342,6 +373,64 @@ class App(tk.Tk):
             s.refresh()
 
 
+class Scrolled(ttk.Frame):
+    """A frame whose contents (in .body) scroll up and down when the window is too short for them.
+
+    It asks for the body's full size, so on a tall screen it looks like a plain frame and the
+    scrollbar only appears once the window can't grow any taller (App caps it at the screen).
+    """
+
+    def __init__(self, parent, padding=0):
+        super().__init__(parent)
+        background = ttk.Style(self).lookup("TFrame", "background")
+        self.canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0, background=background)
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        self.bar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=self.bar.set)
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(0, weight=1)
+        self.body = ttk.Frame(self.canvas, padding=padding)
+        self._item = self.canvas.create_window(0, 0, window=self.body, anchor="nw")
+        self._refit_pending = None
+        self.body.bind("<Configure>", self.fit)
+        self.canvas.bind("<Configure>", self.fit)
+
+    def fit(self, _=None):
+        """Ask for the body's size, stretch it over the view, and show the scrollbar if it doesn't fit."""
+        need_w, need_h = self.body.winfo_reqwidth(), self.body.winfo_reqheight()
+        self.canvas.configure(width=need_w, height=need_h)  # ask for it all; the window decides
+        view_w, view_h = self.canvas.winfo_width(), self.canvas.winfo_height()
+        # Stretch the body to fill the view, but never squash it below the size it needs.
+        w, h = max(need_w, view_w), max(need_h, view_h)
+        self.canvas.itemconfigure(self._item, width=w, height=h)
+        self.canvas.configure(scrollregion=(0, 0, w, h))
+        if need_h > view_h > 1:
+            self.bar.grid(row=0, column=1, sticky="ns")
+        else:
+            self.bar.grid_remove()
+            self.canvas.yview_moveto(0)
+
+    def changed(self):
+        """Call after the body's contents change size: once the body has been given a size, Tk
+        sends no event when what's in it asks for more (or less)."""
+        if not self._refit_pending:
+            self._refit_pending = self.after_idle(self._refit)
+
+    def _refit(self):
+        self._refit_pending = None
+        self.update_idletasks()  # let the new sizes settle first
+        self.fit()
+
+    def destroy(self):
+        if self._refit_pending:
+            self.after_cancel(self._refit_pending)
+        super().destroy()
+
+    def scroll(self, units):
+        if self.bar.winfo_ismapped():
+            self.canvas.yview_scroll(units, "units")
+
+
 class Session(ttk.Frame):
     """One tab: a form to add drinks, the estimate and chart, and the session's drinks.
 
@@ -357,13 +446,14 @@ class Session(ttk.Frame):
         self.editing = None  # the entry the form is editing, or None when it adds a new one
         left = ttk.Frame(self)
         left.grid(row=0, column=0, sticky="ns")
-        right = ttk.Frame(self, padding=(8, 0, 0, 0))
-        right.grid(row=0, column=1, sticky="nsew")
+        # The estimate, chart and drinks can be taller than a small screen, so they scroll.
+        self.right = Scrolled(self, padding=(8, 0, 0, 0))
+        self.right.grid(row=0, column=1, sticky="nsew")
         self.columnconfigure(1, weight=1)
         self.rowconfigure(0, weight=1)
         self._build_add(left)
-        self._build_estimate(right)
-        self._build_log(right)
+        self._build_estimate(self.right.body)
+        self._build_log(self.right.body)
 
     @property
     def entries(self):
@@ -386,9 +476,14 @@ class Session(ttk.Frame):
         for label, kind in TYPES.items():
             ttk.Radiobutton(row, text=label, value=kind, variable=self.kind, style="Toolbutton",
                             command=self._filter).pack(side="left", expand=True, fill="x")
+        # Everything under the list goes in one frame packed before the list, so when the window
+        # is too short for the form it's the list that gets shorter, not the rows under it.
+        lower = ttk.Frame(box)
+        lower.pack(side="bottom", fill="x")
         self.listbox = tk.Listbox(box, height=12, width=44, exportselection=False)
         self.listbox.pack(fill="both", expand=True, pady=4)
         self.listbox.bind("<<ListboxSelect>>", lambda _: self._show_serve())
+        box = lower
         row = ttk.Frame(box)
         row.pack(fill="x", pady=(0, 4))
         self.fav_button = ttk.Button(row, command=self.toggle_favourite)
@@ -888,6 +983,7 @@ class Session(ttk.Frame):
                 bac.fmt(entry_time(e)), describe(e), e["count"], f"{entry_grams(e):.0f} g"))
             if any(e is s for s in selected):
                 self.tree.selection_add(str(i))
+        self.right.changed()  # the estimate's lines and roadside check come and go
         self.chart.delete("all")
         self.probe_row.pack_forget()
         self.legal_label["text"] = ""
@@ -980,6 +1076,7 @@ class Session(ttk.Frame):
         # The main roadside check already covers now (a plan: its peak), with the law note.
         self._fill_roadside(self.probe_roadside_headline, self.probe_roadside_details, b if picked else None,
                        prefix=f"Stopped at {bac.fmt(t)}: ")
+        self.right.changed()
 
     def _show_roadside(self, bac_percent):
         """Show what a stop would mean at bac_percent, or hide it (toggle off, or no profile yet)."""
