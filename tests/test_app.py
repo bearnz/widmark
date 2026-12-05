@@ -315,6 +315,38 @@ class LegalToDriveTest(unittest.TestCase):
             self.assertEqual(got, colour)
 
 
+class ShortScreenTest(unittest.TestCase):
+    """On a screen too short for the window, it stops at the screen's bottom and nothing is cut off:
+    the drink list shrinks to keep Add drink in view, and the estimate side scrolls."""
+
+    def test_window_fits_and_everything_can_be_reached(self):
+        state = Path(tempfile.mkdtemp()) / "state.json"
+        now = datetime.now().astimezone()
+        log = [{"time": (now - timedelta(minutes=30 * i)).isoformat(), "name": "Test Lager", "ml": 568,
+                "abv": 5.0, "count": 1, "food": False} for i in range(6)]
+        app.save_state({"profile": {"sex": "male", "age": 19, "weight": 80}, "log": log}, state)
+        with mock.patch.object(app, "work_area", lambda root: 640):  # e.g. a 1280x720 screen less the taskbar
+            try:
+                w = app.App(state, catalogue=[])
+            except tk.TclError as e:
+                self.skipTest(f"no display: {e}")
+        self.addCleanup(w.destroy)
+        for _ in range(5):
+            w.update()
+        s, right = w.current, w.current.right
+        self.assertLessEqual(w.winfo_height(), 600)
+        bottom = w.winfo_rooty() + w.winfo_height()
+        self.assertLessEqual(s.add_button.winfo_rooty() + s.add_button.winfo_height(), bottom)
+        self.assertTrue(right.bar.winfo_ismapped())
+        self.assertEqual(float(str(right.canvas["scrollregion"]).split()[3]), right.body.winfo_reqheight())
+        right.canvas.yview_moveto(1)
+        w.update()
+        clear = s.tree.master.winfo_children()[-1].winfo_children()[-1]  # the log's last button
+        self.assertEqual(clear["text"], "Clear all")
+        self.assertLessEqual(clear.winfo_rooty() + clear.winfo_height(),
+                             right.canvas.winfo_rooty() + right.canvas.winfo_height())
+
+
 class AppSmokeTest(unittest.TestCase):
     def setUp(self):
         try:
