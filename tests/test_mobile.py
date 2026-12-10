@@ -264,6 +264,17 @@ class MobileTest(unittest.TestCase):
         self.assertIs(app.main_window.content, app.tabs)
         self.assertEqual(self.saved()["log"], before)
 
+    def test_text_is_wrapped_again_when_the_window_width_changes(self):
+        app = self.start({"profile": PROFILE})
+        self.add("Test Gin", spirit_ml="30", mixer_ml="150", qty=2, over="40 min", when="1h ago", food=True)
+        row = app.tonight.log_box.children[0].children[0]
+        self.assertNotIn("\n", row.text)
+        app.main_window.size = (200, 800)
+        app.rewrap()
+        row = app.tonight.log_box.children[0].children[0]  # rebuilt for the new width
+        self.assertIn("\n", row.text)
+        self.assertIn("\n", app.tonight.details.text)
+
     def test_roadside_check_can_be_turned_off_and_stays_off(self):
         app = self.start({"profile": PROFILE})
         app.tonight.roadside_on.value = False

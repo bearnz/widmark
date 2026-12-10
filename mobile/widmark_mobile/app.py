@@ -74,6 +74,8 @@ class Widmark(toga.App):
         self.tabs = toga.OptionContainer(content=[("Tonight", self.tonight.root), ("Profile", self.profile.root)])
         self.main_window.content = self.tabs
         self.main_window.on_gain_focus = lambda window, **kw: self.refresh()  # back from another app
+        self.main_window.on_resize = lambda window, **kw: self.loop.call_soon(self.rewrap)
+        self.wrapped_at = None  # the width (in characters) the text was last wrapped to
         self.main_window.show()
         if not self.data["profile"].get("weight"):
             self.tabs.current_tab = "Profile"
@@ -96,11 +98,20 @@ class Widmark(toga.App):
         """How many characters fit across the window (less margin) at scale."""
         return max(16, int((self.main_window.size[0] - margin) / (CHAR_PX * scale)))
 
+    def rewrap(self):
+        """Wrap the text again if the window's width has changed: at startup it's laid out before
+        the window has its real size. Android calls on_resize after every layout pass, and before
+        it stores the new size, hence call_soon; refreshing at the same width would lay out again
+        and call on_resize forever."""
+        if self.fits() != self.wrapped_at:
+            self.refresh()
+
     def save(self):
         logbook.save_state(self.data, self.state_path)
         self.refresh()
 
     def refresh(self):
+        self.wrapped_at = self.fits()
         self.tonight.refresh()
         self.profile.refresh()
 
@@ -131,7 +142,7 @@ class Tonight:
         self.disclaimer = toga.Label("", color=GREY)
         self.log_box = toga.Box(direction="column", gap=10)
         self.clear_button = toga.Button("Clear all", on_press=self.clear_all)
-        self.logged = None  # the log the rows were built from, to rebuild them only when it changes
+        self.logged = None  # the log and width the rows were built for, to rebuild them only when one changes
         body = toga.Box(direction="column", margin=12, gap=6, children=[
             self.headline, self.legal, self.details, self.roadside_on, self.stop_headline,
             self.stop_details, self.chart, self.disclaimer,
@@ -156,8 +167,9 @@ class Tonight:
         self.plotted = (s.series[0], now, s.legal_time) if s.series else None
         show(self.chart, self.plotted is not None)
         self.draw()
-        if json.dumps(log) != self.logged:
-            self.logged = json.dumps(log)
+        logged = (json.dumps(log), app.wrapped_at)
+        if logged != self.logged:
+            self.logged = logged
             self.show_log(log)
 
     def show_roadside(self, bac_percent):
