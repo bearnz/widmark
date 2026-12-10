@@ -291,5 +291,13 @@ class SummariseTest(unittest.TestCase):
         self.assertEqual((s.roadside_bac, s.peak_time), (peak, peak_t))
         self.assertTrue(s.headline.startswith("Peak "), s.headline)
 
+    def test_at_time_reads_the_estimate_off_the_chart(self):
+        s = logbook.summarise(self.PROFILE, [self.pint(NOW - timedelta(minutes=40))], NOW)
+        typical, slow, fast = s.series
+        b, text = logbook.at_time(s.series, NOW)
+        self.assertEqual(b, bac.bac_at(typical, NOW))
+        self.assertEqual(text, f"At {bac.fmt(NOW)}: {b:.3f}%  (fast to slow elimination "
+                               f"{bac.bac_at(fast, NOW):.3f}-{bac.bac_at(slow, NOW):.3f}%)")
+
     def test_colours_follow_the_limits(self):
         self.assertEqual([logbook.bac_colour(b) for b in (0.0, 0.05, 0.08)], ["", logbook.ORANGE, logbook.RED])

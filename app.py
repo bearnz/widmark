@@ -15,7 +15,7 @@ import build_drinks
 import roadside
 import publish
 from logbook import (CATALOGUE, CUSTOM_RE, DEFAULT_SERVE_TYPES, GREEN, MAX_QTY, ORANGE, OTHER, RED,
-                     STATE, TYPES, NoAbv, NothingPicked, StateError, amount, bac_colour, check_profile,
+                     STATE, TYPES, NoAbv, NothingPicked, StateError, amount, at_time, bac_colour, check_profile,
                      body_water, describe, entry_grams, entry_time, first_serve, format_duration,
                      fmt_num, load_catalogue, load_state, make_entry, matching_drinks, move_old_state,
                      optional_abv, recent, save_state, suggested_over, summarise, unit_text)
@@ -845,17 +845,13 @@ class Session(ttk.Frame):
 
     def _show_probe(self, t):
         """Mark time t on the chart and give the estimate then, with the fast-slow range."""
-        series, slow, fast = self._estimate
         x, y, top, bottom = self._chart[2:]
-        b = bac.bac_at(series, t)
+        b, text = at_time(self._estimate, t)
         c = self.chart
         c.delete("probe")
         c.create_line(x(t), top, x(t), bottom, fill=PROBE, tags="probe")
         c.create_oval(x(t) - 3, y(b) - 3, x(t) + 3, y(b) + 3, fill=PROBE, outline=PROBE, tags="probe")
-        colour = bac_colour(b)
-        self.probe_label.configure(foreground=colour, text=(
-            f"At {bac.fmt(t)}: {b:.3f}%  (fast to slow elimination "
-            f"{bac.bac_at(fast, t):.3f}-{bac.bac_at(slow, t):.3f}%)"))
+        self.probe_label.configure(foreground=bac_colour(b), text=text)
         picked = self.probe is not None
         self.probe_reset.state(["!disabled"] if picked else ["disabled"])
         # The main roadside check already covers now (a plan: its peak), with the law note.
