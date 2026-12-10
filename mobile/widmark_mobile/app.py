@@ -64,6 +64,23 @@ def keep_drags(widget):
     widget._impl.native.setOnTouchListener(widget.keep_drags)
 
 
+def no_inset_padding(tabs):
+    """Stop the tab bar padding itself clear of the phone's navigation bar. Briefcase's activity
+    already keeps the whole window clear of it, but passes the insets on, so Material's
+    BottomNavigationView added the nav bar's height again as an empty band under the tabs."""
+    if toga.platform.current_platform != "android":
+        return
+    from android.view import View
+    from java import dynamic_proxy
+
+    class Ignore(dynamic_proxy(View.OnApplyWindowInsetsListener)):
+        def onApplyWindowInsets(self, view, insets):
+            return insets  # in place of Material's listener, which pads the bar by them
+
+    tabs.no_inset_padding = Ignore()  # held here too, so Python doesn't collect it
+    tabs._impl.native_navigationview.setOnApplyWindowInsetsListener(tabs.no_inset_padding)
+
+
 def unlisted(entry):
     """A stand-in drink for a logged entry whose drink isn't in the list (renamed, or logged
     from another list), so editing it keeps its name, ABV and how it was served."""
@@ -93,6 +110,7 @@ class Widmark(toga.App):
         self.picker = Picker(self)
         self.serve = Serve(self)
         self.tabs = toga.OptionContainer(content=[("Tonight", self.tonight.root), ("Profile", self.profile.root)])
+        no_inset_padding(self.tabs)
         self.main_window.content = self.tabs
         self.main_window.on_gain_focus = lambda window, **kw: self.refresh()  # back from another app
         self.main_window.on_resize = lambda window, **kw: self.loop.call_soon(self.rewrap)
