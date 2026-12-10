@@ -95,9 +95,10 @@ estimate only: never use it to decide whether you're fit to drive.
 ## Android app
 
 `mobile/widmark_mobile/` is a Toga phone app covering the Current session tab:
-profile, drink picker, log (meal toggle, remove, clear), the estimate and chart,
-legal to drive and the roadside check. Plan a session, the chart slider and
-Edit selected are desktop-only so far. Both apps get the estimate, its wording
+profile, drink picker, log (edit, meal toggle, remove, clear), the estimate and
+chart, legal to drive and the roadside check. Plan a session and the chart slider
+are desktop-only so far. Edit opens a drink in the serve form; one no longer in
+the list keeps its name and serve (the desktop edits it as a custom drink). Both apps get the estimate, its wording
 and the form checks from `logbook.py`, which must never import a GUI toolkit.
 Keep logic there rather than in app.py or the Toga UI, so the two can't drift.
 

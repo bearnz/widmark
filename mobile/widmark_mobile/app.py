@@ -43,6 +43,14 @@ def show(widget, visible):
     widget.style.display = "pack" if visible else "none"
 
 
+def unlisted(entry):
+    """A stand-in drink for a logged entry whose drink isn't in the list (renamed, or logged
+    from another list), so editing it keeps its name, ABV and how it was served."""
+    poured = entry["unit"] == "poured"
+    units = [] if poured or entry["unit"] == "other" else [{"label": entry["unit"], "ml": entry["ml"]}]
+    return {"name": entry["name"], "type": "", "abv": entry["abv"], "pour": poured, "units": units, "unlisted": True}
+
+
 class Widmark(toga.App):
     def __init__(self, *args, state_path=None, catalogue=None, **kwargs):
         """state_path and catalogue override the phone's own (tests use them)."""
@@ -179,12 +187,20 @@ class Tonight:
                 toga.Label(self.app.wrap(logbook.describe(entry))),
                 toga.Label(when, color=GREY),
                 toga.Box(direction="row", gap=8, children=[
+                    toga.Button("Edit", on_press=lambda w, e=entry: self.edit(e)),
                     toga.Button("Without a meal" if entry.get("food") else "With a meal",
                                 on_press=lambda w, e=entry: self.toggle_meal(e)),
                     toga.Button("Remove", on_press=lambda w, e=entry: self.remove(e)),
                 ]),
             ]))
         show(self.clear_button, bool(log))
+
+    def edit(self, entry):
+        """Open the serve form on a logged drink, filled in, to change it."""
+        drink = next((d for d in self.app.catalogue if d["name"] == entry["name"]), None)
+        if drink is None and "unit" in entry:  # custom drinks have no unit
+            drink = unlisted(entry)
+        self.app.serve.open(drink, "" if drink else f"{entry['ml']:g}ml {entry['abv']:g}%", entry)
 
     def toggle_meal(self, entry):
         entry["food"] = not entry.get("food")
@@ -353,12 +369,16 @@ class Picker:
 
 
 class Serve:
-    """Add a drink, step 2: how it was served, how many, when, and with a meal or not."""
+    """Add a drink, step 2: how it was served, how many, when, and with a meal or not. Also where
+    a logged drink is edited, filled in from its entry."""
 
     def __init__(self, app):
         self.app = app
-        self.drink, self.search = None, ""
+        self.drink, self.editing = None, None
         self.title = toga.Label("", font_size=16, font_weight="bold")
+        # A custom drink: its size and ABV, as typed in the search (and changeable here).
+        self.custom = toga.TextInput(placeholder="500ml 6%")
+        self.custom_box = toga.Box(direction="column", gap=6, children=[toga.Label("Size and ABV"), self.custom])
         self.favourite = toga.Button("", on_press=self.toggle_favourite)
         # A listed beer, wine...: one of its units or any other amount, in ml.
         self.unit = toga.Selection(on_change=self.unit_changed)
@@ -380,20 +400,26 @@ class Serve:
         self.over_label = toga.Label("Over (how long they took, e.g. 1h30m)")
         self.when = toga.TextInput(value="now")
         self.food = toga.Switch("With a meal (slower absorption)")
+        self.add_button = toga.Button("", on_press=self.add, margin_top=8)
         self.root = toga.ScrollContainer(horizontal=False, content=toga.Box(direction="column", margin=12, gap=6, children=[
-            toga.Button("Back", on_press=lambda w: app.picker.open()), self.title, self.favourite,
+            toga.Button("Back", on_press=self.back), self.title, self.favourite, self.custom_box,
             self.units_box, self.pour_box, toga.Label("Qty"), self.qty, self.over_label, self.over,
             toga.Label("When (the first one): now, 9pm, ~21:30, 1h30m ago"), self.when, self.food,
-            toga.Button("Add drink", on_press=self.add, margin_top=8),
+            self.add_button,
         ]))
 
-    def open(self, drink, search):
-        """Show the form for a listed drink, or for the custom drink typed in search (drink None)."""
-        self.drink, self.search = drink, search
-        d, data = drink, self.app.data
-        self.title.text = self.app.wrap(f"{d['name']} ({d['abv']:g}%)" if d else f"Custom drink: {search.strip()}",
-                                        TITLE)
-        show(self.favourite, d is not None)
+    def open(self, drink, search, editing=None):
+        """Show the form for a listed drink, or for the custom drink typed in search (drink None).
+        editing is a logged entry to fill the form in from, and to replace when it's saved."""
+        self.drink, self.editing = drink, editing
+        d, e, data = drink, editing, self.app.data
+        abv = e["abv"] if e else d["abv"] if d else None  # an edited drink keeps the ABV it was logged with
+        self.title.text = self.app.wrap(f"{'Edit: ' if e else ''}{d['name']} ({abv:g}%)" if d
+                                        else "Edit a custom drink" if e else "Custom drink", TITLE)
+        self.add_button.text = "Save changes" if e else "Add drink"
+        self.custom.value = search.strip()
+        show(self.custom_box, d is None)
+        show(self.favourite, bool(d and not d.get("unlisted")))
         show(self.units_box, bool(d and not d["pour"]))
         show(self.pour_box, bool(d and d["pour"]))
         if d and d["pour"]:
@@ -402,7 +428,7 @@ class Serve:
                 self.quick.add(toga.Button(f"{u['label']} {u['ml']:g}",
                                            on_press=lambda w, ml=u["ml"]: setattr(self.spirit_ml, "value", f"{ml:g}")))
             pour = data["default_pour"]
-            self.spirit_ml.value = f"{pour['ml']:g}" if pour else f"{d['units'][0]['ml']:g}"
+            self.spirit_ml.value = f"{pour['ml']:g}" if pour else f"{d['units'][0]['ml']:g}" if d["units"] else ""
             self.mixer_ml.value = f"{pour['mixer']:g}" if pour and pour["mixer"] else ""
         elif d:
             first = logbook.first_serve(d, data["default_serves"])
@@ -414,8 +440,36 @@ class Serve:
         self.qty_changed()
         self.when.value = "now"
         self.food.value = False
+        if e:
+            self.fill_in(e)
         self.show_buttons()
         self.app.go(self)
+
+    def fill_in(self, e):
+        """Set the form to what the logged entry e says."""
+        d = self.drink
+        if d and d["pour"]:
+            self.spirit_ml.value = f"{e['ml']:g}"
+            self.mixer_ml.value = f"{e['mixer']:g}" if e.get("mixer") else ""
+        elif d:
+            unit = next((u for u in d["units"] if (u["label"], u["ml"]) == (e.get("unit"), e["ml"])), None)
+            self.unit.value = logbook.unit_text(unit) if unit else logbook.OTHER
+            self.other_ml.value = "" if unit else f"{e['ml']:g}"
+        self._over_typed = True
+        self.qty.value = e["count"]
+        self.qty_changed()
+        self._setting_over = True
+        self.over.value = logbook.format_duration(e.get("spread_minutes", 0)) if e["count"] > 1 else ""
+        self._setting_over = False
+        # The most recent HH:MM, which When reads back as the same time (to the minute).
+        self.when.value = f"{logbook.entry_time(e):%H:%M}"
+        self.food.value = bool(e.get("food"))
+
+    def back(self, button, **kw):
+        if self.editing:
+            self.app.go(None)
+        else:
+            self.app.picker.open()
 
     def picked_unit(self):
         """The index of the drink's unit picked in Serve, or OTHER."""
@@ -505,17 +559,23 @@ class Serve:
         else:
             serve = {"unit": self.picked_unit()} if d else {}
         qty = "" if self.qty.value is None else str(int(self.qty.value))
+        title = "Edit a drink" if self.editing else "Add a drink"
         try:
-            entry = logbook.make_entry(d, serve, self.search, qty, self.over.value, self.when.value,
-                                       self.food.value, bac.now_local())
+            entry = logbook.make_entry(d, serve, "" if d else self.custom.value, qty, self.over.value,
+                                       self.when.value, self.food.value, bac.now_local(), editing=self.editing)
         except logbook.NoAbv:
-            await self.app.tell("Add a drink", NO_ABV.format(name=d["name"]))
+            await self.app.tell(title, NO_ABV.format(name=d["name"]))
             return
         except ValueError as e:
-            await self.app.tell("Add a drink", str(e), error=True)
+            await self.app.tell(title, str(e), error=True)
             return
-        self.app.data["log"].append(entry)
-        self.app.data["log"].sort(key=logbook.entry_time)
+        log = self.app.data["log"]
+        at = next((i for i, logged in enumerate(log) if logged is self.editing), None)
+        if at is None:
+            log.append(entry)
+        else:
+            log[at] = entry
+        log.sort(key=logbook.entry_time)
         self.app.save()
         self.app.go(None)
         self.app.tabs.current_tab = "Tonight"
