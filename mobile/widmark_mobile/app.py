@@ -12,9 +12,7 @@ import textwrap
 import toga
 from toga.constants import Baseline
 
-import bac
-import logbook
-import roadside
+from widmark import bac, logbook, roadside
 
 # Mid-tones, so text and the chart read on Android's light and dark themes alike.
 SHADES = {logbook.GREEN: "#43a047", logbook.ORANGE: "#fb8c00", logbook.RED: "#e53935"}

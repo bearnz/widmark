@@ -4,8 +4,7 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 
-import bac
-import logbook
+from widmark import bac, logbook
 
 
 class DescribeTest(unittest.TestCase):

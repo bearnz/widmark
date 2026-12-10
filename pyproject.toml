@@ -6,6 +6,22 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
 
+[project.scripts]
+widmark-bac = "widmark.bac:main"
+widmark-build-drinks = "widmark_desktop.build_drinks:main"
+
+[project.gui-scripts]
+widmark = "widmark_desktop.app:main"
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.12"]
+build-backend = "uv_build"
+
+# src/widmark is the shared code (the phone ships it too); src/widmark_desktop is the Tk app
+# and the drink list tools. drinks.json is generated into src/widmark, next to logbook.py.
+[tool.uv.build-backend]
+module-name = ["widmark", "widmark_desktop"]
+
 # The phone app (mobile/widmark_mobile), built for Android by BeeWare Briefcase: see "Android app"
 # in README.md. android.bat runs these. Briefcase settings here win over the [project] table above.
 [tool.briefcase]
@@ -19,8 +35,9 @@ authors = [{name = "Josh"}]
 [tool.briefcase.app.widmark_mobile]
 formal_name = "Widmark"
 description = "Estimate your blood alcohol over time from the drinks you've had (Widmark formula)"
-# The shared modules ship as they are, with the drink list next to logbook.py, where it looks for it.
-sources = ["mobile/widmark_mobile", "bac.py", "roadside.py", "logbook.py", "drinks.json"]
+# The shared package ships as it is, drinks.json included (logbook.py looks for it beside itself).
+# Keep the app name widmark_mobile: it is part of the Android app ID, and a new ID is a new app.
+sources = ["mobile/widmark_mobile", "src/widmark"]
 requires = []
 
 [tool.briefcase.app.widmark_mobile.windows]

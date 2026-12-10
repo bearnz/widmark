@@ -4,8 +4,8 @@ import io
 import unittest
 from datetime import datetime, timedelta
 
-import bac
-from bac import (Drink, parse_approx_time, parse_drink, parse_weight, place_drinks, simulate,
+from widmark import bac
+from widmark.bac import (Drink, parse_approx_time, parse_drink, parse_weight, place_drinks, simulate,
                  time_below, watson_r)
 
 

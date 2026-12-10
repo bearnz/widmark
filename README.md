@@ -20,7 +20,7 @@ given reading.
 - **Legal-to-drive time.** When you'd be under the NZ limit for your age (0.05%, or
   zero under 20) at the typical elimination rate, with the later time for a slow one.
 - **Roadside check.** The infringement or court outcome NZ law sets for a first
-  offence at that BAC, from NZTA and Community Law pages (listed in `roadside.py`).
+  offence at that BAC, from NZTA and Community Law pages (listed in `src/widmark/roadside.py`).
   Not legal advice.
 - **Session planning.** A separate tab for drinks you mean to have (`sat 8pm`,
   `in 2h`, up to a week ahead), estimated on its own so it never mixes with what
@@ -60,7 +60,7 @@ Needs Python 3.10+ with Tkinter and
 [uv](https://docs.astral.sh/uv/). There are no third-party dependencies.
 
 ```
-uv run app.py
+uv run widmark
 ```
 
 On Windows, `widmark.bat` opens the app without a console window. Your profile,
@@ -69,12 +69,12 @@ the last 24 hours of drinks and your plan are saved to `~/.widmark/state.json`.
 ### Command line
 
 ```
-uv run bac.py -w 80kg --sex male --at 08:00 -d "2x pint 5% @20:00" -d "glass 13% @22:30" -d "shot @00:30"
+uv run widmark-bac -w 80kg --sex male --at 08:00 -d "2x pint 5% @20:00" -d "glass 13% @22:30" -d "shot @00:30"
 ```
 
 Drinks are `[N x] SIZE [ABV%] @HH:MM`, where SIZE is mL, oz or a preset (pint,
 schooner, can, bottle, glass, shot). Times roll past midnight. `--food` slows
-absorption and `--chart` prints an hourly timeline; `uv run bac.py -h` lists
+absorption and `--chart` prints an hourly timeline; `uv run widmark-bac -h` lists
 everything.
 
 ### Android app
@@ -113,15 +113,19 @@ as a custom one, like `500ml 6%`.
 
 ## Project layout
 
+`src/widmark/` is the shared code, which the phone app ships too; `src/widmark_desktop/`
+is the desktop app and the drink list tools.
+
 | File | What it does |
 | --- | --- |
-| `bac.py` | The model: Widmark and Watson, absorption and elimination, time parsing, and the CLI |
-| `logbook.py` | A session without a window: saved state, log entries, the estimate and its wording, form checks. Shared by both apps |
-| `app.py` | The Tkinter desktop app |
+| `src/widmark/bac.py` | The model: Widmark and Watson, absorption and elimination, time parsing, and the CLI (`widmark-bac`) |
+| `src/widmark/logbook.py` | A session without a window: saved state, log entries, the estimate and its wording, form checks. Shared by both apps |
+| `src/widmark/roadside.py` | NZ limits and penalties for a given BAC and age |
+| `src/widmark/drinks.json` | The drink list both apps read, generated from `data/abv_sources.csv` |
+| `src/widmark_desktop/app.py` | The Tkinter desktop app (`widmark`) |
+| `src/widmark_desktop/build_drinks.py` | Builds `drinks.json` from `data/abv_sources.csv`, reconciling the sources' ABVs (`widmark-build-drinks`) |
+| `src/widmark_desktop/publish.py` | Turns drink list edits made in the app into a pull request |
 | `mobile/widmark_mobile/` | The Toga phone app (Android, built by `android.bat`) |
-| `roadside.py` | NZ limits and penalties for a given BAC and age |
-| `build_drinks.py` | Builds `drinks.json` from `data/abv_sources.csv`, reconciling the sources' ABVs |
-| `publish.py` | Turns drink list edits made in the app into a pull request |
 
 ## Testing
 

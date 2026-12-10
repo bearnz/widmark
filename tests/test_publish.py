@@ -8,8 +8,7 @@ from datetime import date
 from pathlib import Path
 from unittest import mock
 
-import build_drinks
-import publish
+from widmark_desktop import build_drinks, publish
 
 DAY = date(2026, 11, 5)
 BRANCH = "chore/data-2026-11-05"
@@ -25,12 +24,12 @@ class PublishTest(unittest.TestCase):
     def setUp(self):
         tmp = Path(tempfile.mkdtemp())
         seed = tmp / "seed"
-        (seed / "data").mkdir(parents=True)
-        for f in ("bac.py", "build_drinks.py", "drinks.json", publish.CSV_PATH):
-            shutil.copy(publish.REPO / f, seed / f)
+        shutil.copytree(publish.REPO / "src", seed / "src", ignore=shutil.ignore_patterns("__pycache__"))
+        (seed / "data").mkdir()
+        shutil.copy(publish.REPO / publish.CSV_PATH, seed / publish.CSV_PATH)
         # The seed is the real drink list, so clear the ABV the tests set: otherwise setting it
         # changes nothing once the real list has it (data PR #17 gave Love Doctor 8.7).
-        build_drinks.set_manual(LOVE_DOCTOR, None, seed / publish.CSV_PATH, seed / "drinks.json")
+        build_drinks.set_manual(LOVE_DOCTOR, None, seed / publish.CSV_PATH, seed / publish.CATALOGUE_PATH)
         git("init", "--quiet", "--initial-branch", "main", cwd=seed)
         git("add", ".", cwd=seed)
         git("commit", "--quiet", "-m", "seed", cwd=seed)
@@ -61,7 +60,7 @@ class PublishTest(unittest.TestCase):
         raise AssertionError(f"unexpected gh call {args}")
 
     def set_abv(self, name, abv):
-        build_drinks.set_manual(name, abv, self.repo / publish.CSV_PATH, self.repo / "drinks.json")
+        build_drinks.set_manual(name, abv, self.repo / publish.CSV_PATH, self.repo / publish.CATALOGUE_PATH)
 
     def publish(self):
         return publish.publish(today=DAY, repo=self.repo, worktree=self.worktree)
@@ -70,7 +69,7 @@ class PublishTest(unittest.TestCase):
         return git("--git-dir", str(self.origin), "show", f"{ref}:{path}", cwd=self.repo)
 
     def origin_drink(self, ref, name):
-        return next(d for d in json.loads(self.on_origin(ref, "drinks.json"))["drinks"] if d["name"] == name)
+        return next(d for d in json.loads(self.on_origin(ref, publish.CATALOGUE_PATH))["drinks"] if d["name"] == name)
 
     def change_main(self, edit):
         """Land a commit on origin's main, as merging a PR would, without pushing to main."""
@@ -104,7 +103,7 @@ class PublishTest(unittest.TestCase):
         self.set_abv(LOVE_DOCTOR, 8.7)
         self.publish()
         build_drinks.add_drink("Backyard Lager", "beer", 4.6, "can 440; pint 568",
-                               self.repo / publish.CSV_PATH, self.repo / "drinks.json")
+                               self.repo / publish.CSV_PATH, self.repo / publish.CATALOGUE_PATH)
         url, pushed = self.publish()
         self.assertEqual((url, pushed), ("https://example.test/pull/20", True))
         self.assertEqual(len(self.created), 1)
@@ -124,7 +123,7 @@ class PublishTest(unittest.TestCase):
         self.prs.clear()  # merged, so no longer open
 
         build_drinks.add_drink("Backyard Lager", "beer", 4.6, "can 440", self.repo / publish.CSV_PATH,
-                               self.repo / "drinks.json")
+                               self.repo / publish.CATALOGUE_PATH)
         url, pushed = self.publish()
         self.assertEqual((url, pushed), ("https://example.test/pull/21", True))
         self.assertEqual(self.created, [("main", BRANCH), ("main", BRANCH)])
@@ -138,7 +137,7 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(publish.edited_drinks(self.repo), set())
         self.set_abv(LOVE_DOCTOR, 8.7)
         build_drinks.add_drink("Backyard Lager", "beer", 4.6, "can 440", self.repo / publish.CSV_PATH,
-                               self.repo / "drinks.json")
+                               self.repo / publish.CATALOGUE_PATH)
         self.assertEqual(publish.edited_drinks(self.repo), {LOVE_DOCTOR, "Backyard Lager"})
         self.assertEqual(publish.edited_drinks(self.repo.parent), set())  # not a checkout: none
 
@@ -157,7 +156,7 @@ class PublishTest(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             row = next(line for line in text.splitlines() if line.startswith(LOVE_DOCTOR + ","))
             path.write_text(text.replace(row, row.rstrip(",") + ",Checked on the can"), encoding="utf-8")
-            build_drinks.set_manual("Heineken", 5.1, path, other / "drinks.json")
+            build_drinks.set_manual("Heineken", 5.1, path, other / publish.CATALOGUE_PATH)
         self.change_main(edit)
         self.publish()
         _, rows = publish.read_rows(self.on_origin(BRANCH, publish.CSV_PATH))
@@ -170,7 +169,7 @@ class PublishTest(unittest.TestCase):
             self.publish()
         self.set_abv(LOVE_DOCTOR, 8.7)
         self.change_main(lambda other: build_drinks.set_manual(
-            LOVE_DOCTOR, 8.7, other / publish.CSV_PATH, other / "drinks.json"))
+            LOVE_DOCTOR, 8.7, other / publish.CSV_PATH, other / publish.CATALOGUE_PATH))
         with self.assertRaisesRegex(publish.PublishError, "can be discarded"):
             self.publish()
         self.assertEqual(self.created, [])

@@ -5,7 +5,7 @@ It's an estimate: real BAC varies a lot between people and between nights.
 Never use it to decide whether you're OK to drive.
 
 Example:
-    python bac.py --weight 80kg --sex male --at 08:00 \
+    uv run widmark-bac --weight 80kg --sex male --at 08:00 \
         --drink "2x pint 5% @20:00" --drink "glass 13% @22:30" --drink "shot @23:15"
 """
 import argparse
@@ -304,7 +304,7 @@ def timeline(series, mark=None, width=40):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(
+    p = argparse.ArgumentParser(prog="widmark-bac",
         description="Approximate BAC from drinks consumed (Widmark formula). An estimate only: "
         "never use it to decide whether you're fit to drive.",
         epilog="Drink format: '[N x] SIZE [ABV%] @HH:MM'. SIZE is mL, oz, or a preset "
