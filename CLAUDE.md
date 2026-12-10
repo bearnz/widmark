@@ -36,6 +36,8 @@ so the change shows up in git as an edit to commit.
 A drink that isn't listed can be added for good: type its name in the search,
 then Add to list asks for its type, ABV and serves. It becomes a new row in
 data/abv_sources.csv (noted "Added in the app"), the same as a Set ABV edit.
+Import from phone writes in the ABVs, serves and drinks changed or added on the
+phone (read over adb; see "Android app"), after showing them, the same way.
 Publish list changes pushes those edits to GitHub, after showing them: they go
 on one `chore/data-YYYY-MM-DD` branch per day with a PR into main, so a day's
 edits are one PR. It works in its own worktree (`~/.widmark/publish`), so
@@ -94,10 +96,10 @@ estimate only: never use it to decide whether you're fit to drive.
 
 ## Layout
 
-- `src/widmark/`: bac.py, logbook.py, roadside.py and the generated drinks.json.
+- `src/widmark/`: bac.py, logbook.py, list_edits.py, roadside.py and the generated drinks.json.
   The shared code; Briefcase ships this whole folder to the phone, so keep it free
   of GUI and desktop-only code.
-- `src/widmark_desktop/`: app.py (Tk), build_drinks.py, publish.py.
+- `src/widmark_desktop/`: app.py (Tk), build_drinks.py, phone.py (reads the phone over adb), publish.py.
 - `pyproject.toml` installs both packages into the venv (uv_build, editable) and
   defines the commands `widmark`, `widmark-bac` and `widmark-build-drinks`.
 - Because the venv imports the checkout's `src`, publish.py runs the publishing
@@ -132,8 +134,16 @@ the Python Briefcase runs on, and the repo's 3.15 pin has no Android build.
 - Builds are signed with this PC's `~/.android/debug.keystore`. Build and
   install from the desktop only: an update signed with another key won't
   install, and uninstalling wipes the phone's saved drinks.
-- The phone's drink list is read-only, the `drinks.json` it was built with.
-  List edits stay on the desktop (Set ABV, Add to list, Publish).
+- The phone's drink list is the `drinks.json` it was built with, plus edits
+  made on the phone (an ABV, serves, a drink added) kept apart in
+  `list_edits.json` beside state.json and laid over it (`src/widmark/list_edits.py`).
+  The desktop's Import from phone reads that file over adb
+  (`adb shell run-as nz.bearnz.widmark_mobile cat files/data/list_edits.json`,
+  which works because Briefcase builds are debuggable; `widmark_desktop/phone.py`)
+  and writes it into the CSV (`build_drinks.apply_phone_edits`), so Publish takes
+  it from there as usual. The phone drops an edit once its build's drinks.json has
+  it or has changed that drink since (`list_edits.prune`). Wireless debugging
+  (`adb pair`/`adb connect`) makes the same import work over Wi-Fi.
 - Toga 0.6 on Android: labels don't wrap, so the UI wraps its own text
   (`Widmark.wrap`). `Canvas.clear()` removes child widgets, not the drawing,
   so the chart clears `root_state.drawing_actions`. A canvas resize handler

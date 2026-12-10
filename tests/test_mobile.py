@@ -144,12 +144,74 @@ class MobileTest(unittest.TestCase):
         self.add("500ml 6%")
         self.assertEqual(self.saved()["log"][0]["name"], "Custom 6%")
 
-    def test_a_drink_with_no_abv_says_how_to_log_it(self):
+    def test_a_drink_with_no_abv_opens_set_abv_then_can_be_logged(self):
         app = self.start({"profile": PROFILE})
         row = mock.Mock(drink=CATALOGUE[2])
         self.run_async(app.picker.picked(mock.Mock(selection=row)))
-        self.assertIn("Mystery Ale has no ABV yet", self.told[0])
-        self.assertIs(app.main_window.content, app.tabs)  # still on the list, never the form
+        self.assertIs(app.main_window.content, app.list_edit.root)
+        self.assertIn("No ABV yet", flat(app.list_edit.now.text))
+        self.assertEqual(app.list_edit.units.value, "can 330")
+        app.list_edit.abv.value = "lots"
+        self.run_async(app.list_edit.save(None))
+        self.assertIn("isn't a number", self.told[0])
+        self.assertFalse(app.edits_path.exists())
+        app.list_edit.abv.value = "5.4%"
+        self.run_async(app.list_edit.save(None))
+        self.assertIs(app.main_window.content, app.serve.root)  # on to logging it
+        self.assertIn("Mystery Ale (5.4%)", flat(app.serve.title.text))
+        saved = json.loads(app.edits_path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["Mystery Ale"]["abv"], 5.4)
+        self.run_async(app.serve.add(None))
+        self.assertEqual(self.saved()["log"][0]["abv"], 5.4)
+        app.picker.open()
+        app.picker.search.value = "mystery"
+        self.assertEqual(app.picker.drinks.data[0].subtitle, "5.4% · beer · edited here")
+
+    def test_serves_edited_from_the_serve_form(self):
+        app = self.start({"profile": PROFILE})
+        app.serve.open(CATALOGUE[0], "")
+        app.serve.edit_drink._impl.simulate_press()
+        self.assertIs(app.main_window.content, app.list_edit.root)
+        app.list_edit.units.value = "pint 568; can/bottle 330; jug 1140"
+        self.run_async(app.list_edit.save(None))
+        self.assertIs(app.main_window.content, app.serve.root)
+        self.assertEqual(app.serve.unit.items[0].value, "pint (568 ml)")
+        self.assertIn("jug (1140 ml)", [i.value for i in app.serve.unit.items])
+        self.assertEqual(app.serve.title.text, "Test Lager (5%)")  # the ABV was left as it was
+        app.serve.edit_drink._impl.simulate_press()
+        app.list_edit.back(None)
+        self.assertIs(app.main_window.content, app.serve.root)
+
+    def test_an_unlisted_drink_is_added_to_the_list(self):
+        app = self.start({"profile": PROFILE})
+        app.picker.open()
+        app.picker.search.value = "Backyard  lager"
+        self.assertEqual(app.picker.add_to_list.text, "Add Backyard lager to the list")
+        app.picker.add_to_list._impl.simulate_press()
+        self.assertEqual((app.list_edit.name.value, app.list_edit.units.value),
+                         ("Backyard lager", mobile.list_edits.DEFAULT_UNITS["beer"]))
+        app.list_edit.kind.value = "Spirits"
+        self.assertEqual(app.list_edit.units.value, mobile.list_edits.DEFAULT_UNITS["spirit"])
+        app.list_edit.kind.value = "Beer"
+        app.list_edit.abv.value = "4.6"
+        self.run_async(app.list_edit.save(None))
+        self.assertIs(app.main_window.content, app.serve.root)
+        self.assertIn("Backyard lager (4.6%)", flat(app.serve.title.text))
+        app.picker.open()
+        app.picker.search.value = "test lager"
+        self.assertEqual(app.picker.add_to_list.style.display, "none")  # listed: nothing to add
+        app.picker.search.value = "backyard lager"
+        self.assertEqual(app.picker.add_to_list.style.display, "none")
+
+    def test_edits_a_new_build_has_are_dropped(self):
+        app = self.start({"profile": PROFILE})
+        mobile.list_edits.edit(app.edits, CATALOGUE[2], "5.4", "can 330", CATALOGUE)
+        app.save_edits()
+        newer = [CATALOGUE[0], CATALOGUE[1], {**CATALOGUE[2], "abv": 5.4}]
+        app = mobile.Widmark(formal_name="Widmark", app_id="nz.bearnz.widmark_mobile",
+                             state_path=self.state, catalogue=newer)
+        self.assertEqual(app.edits, {})
+        self.assertEqual(json.loads(app.edits_path.read_text(encoding="utf-8")), {})
 
     def test_qty_suggests_a_spread_until_over_is_typed(self):
         app = self.start({"profile": PROFILE})

@@ -109,10 +109,28 @@ accepted once by hand.
 
 The app is signed with the building PC's debug key (`~/.android/debug.keystore`).
 Android only installs an update signed with the same key, and uninstalling wipes
-the phone's saved drinks, so build it from one PC. The phone's drink list is the
-`drinks.json` it was built with: fix ABVs and add drinks in the desktop app, and
-they reach the phone at the next install. A drink that isn't listed can be logged
+the phone's saved drinks, so build it from one PC. A drink that isn't listed can be logged
 as a custom one, like `500ml 6%`.
+
+#### Drink list edits from the phone
+
+The phone's drink list is the `drinks.json` it was built with, but it can be
+corrected on the spot: tap a drink with no ABV (or Edit ABV or serves in the serve
+form) to set its ABV from the label and change its serves, or search for a drink
+that isn't listed and Add it to the list. The phone uses those edits straight
+away and keeps them in `list_edits.json` beside its saved drinks.
+
+To bring them into the list for good, plug the phone in (USB debugging on, as for
+installing) and press **Import from phone…** in the desktop app. It reads the
+edits over adb, shows what will change, and writes them into
+`data/abv_sources.csv` like Set ABV and Add to list do; **Publish list changes…**
+then pushes them as usual. The phone keeps its edits until a build whose
+`drinks.json` has them (or has changed those drinks since) is installed.
+
+No cable? Android's wireless debugging lets adb reach the phone over Wi-Fi:
+pair it once (Developer options > Wireless debugging > Pair device with pairing
+code, then `adb pair IP:PORT`), and after that `adb connect IP:PORT` before
+importing. adb is in `%DEV_ROOT%\.briefcase\tools\android_sdk\platform-tools`.
 
 ## Project layout
 
@@ -123,10 +141,12 @@ is the desktop app and the drink list tools.
 | --- | --- |
 | `src/widmark/bac.py` | The model: Widmark and Watson, absorption and elimination, time parsing, and the CLI (`widmark-bac`) |
 | `src/widmark/logbook.py` | A session without a window: saved state, log entries, the estimate and its wording, form checks. Shared by both apps |
+| `src/widmark/list_edits.py` | Drink list edits made on the phone (an ABV, serves, a drink added), laid over its `drinks.json` |
 | `src/widmark/roadside.py` | NZ limits and penalties for a given BAC and age |
 | `src/widmark/drinks.json` | The drink list both apps read, generated from `data/abv_sources.csv` |
 | `src/widmark_desktop/app.py` | The Tkinter desktop app (`widmark`) |
 | `src/widmark_desktop/build_drinks.py` | Builds `drinks.json` from `data/abv_sources.csv`, reconciling the sources' ABVs (`widmark-build-drinks`) |
+| `src/widmark_desktop/phone.py` | Reads the phone's list edits over adb, for Import from phone |
 | `src/widmark_desktop/publish.py` | Turns drink list edits made in the app into a pull request |
 | `mobile/widmark_mobile/` | The Toga phone app (Android, built by `android.bat`) |
 

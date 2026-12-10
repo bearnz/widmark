@@ -200,3 +200,54 @@ class InSyncTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PhoneEditsTest(unittest.TestCase):
+    """Import from phone: the phone's list edits (widmark/list_edits.py) written into the CSV."""
+
+    def drinks(self, out):
+        return {d["name"]: d for d in json.loads(out.read_text(encoding="utf-8"))["drinks"]}
+
+    def test_writes_abvs_serves_and_new_drinks_then_has_nothing_new(self):
+        src, out = copy_sources()
+        build_drinks.build(src, out)
+        listed = self.drinks(out)
+        tiger = listed["Tiger Lager"]
+        edits = {
+            "Tiger Lager": {"abv": 5.1, "units": tiger["units"] + [{"label": "jug", "ml": 1140.0}],
+                            "was": {"abv": tiger["abv"], "units": tiger["units"]}},
+            "Mac's Big Hoppa IPA": {"abv": 5.7, "was": {"abv": None, "units": []}},
+            "Backyard Lager": {"added": True, "type": "beer", "abv": 4.6,
+                               "units": [{"label": "can", "ml": 440.0}, {"label": "can/bottle", "ml": 500.0}]},
+            "Gone Beer": {"abv": 4, "was": {"abv": 4.2, "units": []}},
+        }
+        before = src.read_text(encoding="utf-8")
+        lines = build_drinks.apply_phone_edits(edits, src, out, dry_run=True)
+        self.assertEqual(src.read_text(encoding="utf-8"), before)  # dry run: nothing written
+        self.assertIn(f"Tiger Lager: ABV {tiger['abv']:g}% -> 5.1%; serves", lines[0])
+        self.assertIn("Mac's Big Hoppa IPA: ABV none -> 5.7%", lines)
+        self.assertIn("Add Backyard Lager (beer, 4.6%; serves can 440)", lines)  # the common 500 is added by the build
+        self.assertIn("Gone Beer: no longer in the list, so left out", lines)
+
+        self.assertEqual(build_drinks.apply_phone_edits(edits, src, out), lines)
+        drinks = self.drinks(out)
+        self.assertEqual((drinks["Tiger Lager"]["abv"], drinks["Tiger Lager"]["source"]), (5.1, "manual"))
+        self.assertIn({"label": "jug", "ml": 1140.0}, drinks["Tiger Lager"]["units"])
+        self.assertEqual(drinks["Mac's Big Hoppa IPA"]["abv"], 5.7)
+        self.assertEqual(drinks["Backyard Lager"]["abv"], 4.6)
+        rows = {r["drink"]: r for r in build_drinks.read(src)[1]}
+        self.assertNotIn("440", rows["Tiger Lager"]["units"])  # the common serves stay out of the CSV
+        self.assertEqual(rows["Backyard Lager"]["note"], build_drinks.PHONE_NOTE)
+        # Importing again changes nothing.
+        after = src.read_text(encoding="utf-8")
+        self.assertEqual(build_drinks.apply_phone_edits(edits, src, out), ["Gone Beer: no longer in the list, so left out"])
+        self.assertEqual(src.read_text(encoding="utf-8"), after)
+
+    def test_a_bad_edit_writes_nothing(self):
+        src, out = copy_sources()
+        before = src.read_text(encoding="utf-8")
+        with self.assertRaises(build_drinks.BuildError):
+            build_drinks.apply_phone_edits({"=Bad": {"added": True, "type": "beer", "abv": 5,
+                                                     "units": [{"label": "pint", "ml": 568}]}}, src, out)
+        self.assertEqual(src.read_text(encoding="utf-8"), before)
+        self.assertFalse(out.exists())

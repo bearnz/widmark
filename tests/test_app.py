@@ -151,6 +151,35 @@ class SetAbvTest(unittest.TestCase):
         w.plan.search.set("heineken")
         self.assertEqual(self.colour(w.plan, "Heineken"), "")  # untouched drinks keep the usual colour
 
+    def test_import_from_phone_shows_the_edits_then_writes_them(self):
+        w = self.window
+        edits = {"Mac's Big Hoppa IPA": {"abv": 5.7, "was": {"abv": None, "units": []}}}
+        asked = []
+        with mock.patch.object(app.phone, "fetch", return_value=edits), \
+                mock.patch.object(app.messagebox, "askyesno", lambda title, text, **_: asked.append(text) or True):
+            w.import_from_phone()
+            self.assertIn("• Mac's Big Hoppa IPA: ABV none -> 5.7%", asked[0])
+            self.assertEqual(self.manual("Mac's Big Hoppa IPA"), "5.7")
+            self.pick("big hoppa")
+            self.assertEqual(self.colour(w.current, "Mac's Big Hoppa IPA"), app.EDITED)
+            w.import_from_phone()  # again: nothing new, and nothing asked
+        self.assertEqual(len(asked), 1)
+        self.assertIn("already has every edit", self.messages[-1])
+
+    def test_import_from_phone_declined_or_failing_changes_nothing(self):
+        w = self.window
+        before = self.sources.read_text(encoding="utf-8")
+        with mock.patch.object(app.phone, "fetch", return_value={"Heineken": {"abv": 5.5}}), \
+                mock.patch.object(app.messagebox, "askyesno", return_value=False):
+            w.import_from_phone()
+        with mock.patch.object(app.phone, "fetch", side_effect=app.phone.PhoneError("No phone found.")):
+            w.import_from_phone()
+        self.assertEqual(self.messages[-1], "No phone found.")
+        with mock.patch.object(app.phone, "fetch", return_value={}):
+            w.import_from_phone()
+        self.assertIn("no drink list edits", self.messages[-1])
+        self.assertEqual(self.sources.read_text(encoding="utf-8"), before)
+
     def test_adding_a_listed_drink_or_cancelling_changes_nothing(self):
         before = self.sources.read_text(encoding="utf-8")
         self.window.current.search.set("500ml 6%")
