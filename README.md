@@ -77,12 +77,45 @@ schooner, can, bottle, glass, shot). Times roll past midnight. `--food` slows
 absorption and `--chart` prints an hourly timeline; `uv run bac.py -h` lists
 everything.
 
+### Android app
+
+A phone version of the Current session: your profile, the drinks you've had in the
+last 24 hours, the estimate and chart, the legal-to-drive time and the roadside
+check. Planning, the chart slider and editing a drink are desktop-only for now. It
+uses the same model and wording as the desktop app (`logbook.py`), with a
+[Toga](https://toga.readthedocs.io/) interface built for Android by
+[Briefcase](https://briefcase.readthedocs.io/).
+
+`android.bat` runs Briefcase (0.4.8, on Python 3.12, through `uvx`):
+
+```
+android run -d DEVICE   build, install and start it on a phone plugged in over USB
+android apk             build the debug APK only
+android dev             run it in a window on this PC
+android test            run its tests on Toga's dummy backend
+```
+
+The phone needs USB debugging on, and `adb devices` gives its DEVICE id.
+Briefcase keeps its JDK, Android SDK and accepted SDK licences in
+`%DEV_ROOT%\.briefcase` (set `BRIEFCASE_HOME` to use somewhere else). The first
+build downloads nearly 3 GB of tools, and Google's SDK licences have to be
+accepted once by hand.
+
+The app is signed with the building PC's debug key (`~/.android/debug.keystore`).
+Android only installs an update signed with the same key, and uninstalling wipes
+the phone's saved drinks, so build it from one PC. The phone's drink list is the
+`drinks.json` it was built with: fix ABVs and add drinks in the desktop app, and
+they reach the phone at the next install. A drink that isn't listed can be logged
+as a custom one, like `500ml 6%`.
+
 ## Project layout
 
 | File | What it does |
 | --- | --- |
 | `bac.py` | The model: Widmark and Watson, absorption and elimination, time parsing, and the CLI |
+| `logbook.py` | A session without a window: saved state, log entries, the estimate and its wording, form checks. Shared by both apps |
 | `app.py` | The Tkinter desktop app |
+| `mobile/widmark_mobile/` | The Toga phone app (Android, built by `android.bat`) |
 | `roadside.py` | NZ limits and penalties for a given BAC and age |
 | `build_drinks.py` | Builds `drinks.json` from `data/abv_sources.csv`, reconciling the sources' ABVs |
 | `publish.py` | Turns drink list edits made in the app into a pull request |
@@ -94,7 +127,9 @@ uv run python -m unittest
 ```
 
 The suite covers the model, the time parser, the catalogue build, the penalty
-rules, the publish flow (against throwaway git repos) and the app itself.
+rules, the publish flow (against throwaway git repos) and the app itself. The phone
+app's tests (`tests/test_mobile.py`) need Toga, so they're skipped there and run with
+`android test`.
 
 ## Licence
 
