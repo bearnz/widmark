@@ -1,0 +1,295 @@
+"""The shared logic in logbook.py: state, the estimate and its wording, and the add form's checks."""
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import bac
+import logbook
+
+
+class DescribeTest(unittest.TestCase):
+    def test_units_pours_and_old_entries(self):
+        self.assertEqual(logbook.describe({"name": "Heineken", "unit": "pint", "ml": 568}), "Heineken, pint (568 ml)")
+        self.assertEqual(logbook.describe({"name": "Gin", "unit": "poured", "ml": 45, "mixer": 150}),
+                         "Gin, 45 ml + 150 ml mixer")
+        self.assertEqual(logbook.describe({"name": "Gin", "unit": "poured", "ml": 30, "mixer": 0}), "Gin, 30 ml")
+        self.assertEqual(logbook.describe({"name": "Lager", "ml": 330}), "Lager (330 ml)")
+
+    def test_amount_rejects_out_of_range(self):
+        self.assertEqual(logbook.amount("45", "Spirit", 500), 45)
+        self.assertEqual(logbook.amount("0", "Mixer", 2000, least=0), 0)
+        for text in ("", "abc", "0", "600"):
+            with self.assertRaises(ValueError, msg=text):
+                logbook.amount(text, "Spirit", 500)
+
+
+class StateTest(unittest.TestCase):
+    def setUp(self):
+        self.path = Path(tempfile.mkdtemp()) / "nested" / "state.json"
+
+    def test_missing_file_gives_empty_state(self):
+        self.assertEqual(logbook.load_state(self.path), {"profile": {}, "log": [], "plan": [], "favourites": [],
+                                                     "roadside_check": True, "default_serves": {},
+                                                     "default_pour": None})
+
+    def test_reads_the_roadside_check_setting_saved_before_the_rename(self):
+        logbook.save_state({"cop_stop": False}, self.path)
+        self.assertFalse(logbook.load_state(self.path)["roadside_check"])
+
+    def test_moves_state_from_the_old_folder(self):
+        old, new = self.path.with_name("old.json"), self.path.with_name("new") / "state.json"
+        logbook.save_state({"favourites": ["Lion Red"]}, old)
+        logbook.move_old_state(old, new)
+        self.assertFalse(old.exists())
+        self.assertEqual(logbook.load_state(new)["favourites"], ["Lion Red"])
+        logbook.save_state({"favourites": []}, old)
+        logbook.move_old_state(old, new)  # never over a state.json already in the new folder
+        self.assertEqual(logbook.load_state(new)["favourites"], ["Lion Red"])
+
+    def test_round_trip(self):
+        data = {"profile": {"sex": "female", "weight": 60}, "log": [{"time": "2026-10-25T21:00:00", "food": True}],
+                "plan": [], "favourites": ["Lion Red"], "roadside_check": False,
+                "default_serves": {"beer": 440}, "default_pour": {"ml": 30, "mixer": 200}}
+        logbook.save_state(data, self.path)
+        self.assertEqual(logbook.load_state(self.path), data)
+
+    def test_old_whole_log_meal_setting_moves_onto_each_drink(self):
+        logbook.save_state({"log": [{"time": "2026-10-25T21:00:00"}, {"time": "2026-10-25T22:00:00", "food": False}],
+                        "food": True}, self.path)
+        self.assertEqual([e["food"] for e in logbook.load_state(self.path)["log"]], [True, False])
+
+    def test_qty_spreads_evenly_and_meal_slows_absorption(self):
+        entry = {"time": "2026-10-25T20:00:00", "count": 3, "ml": 330, "abv": 5, "spread_minutes": 60, "food": True}
+        drinks = logbook.entry_drinks(entry)
+        self.assertEqual([d.time.strftime("%H:%M") for d in drinks], ["20:00", "20:30", "21:00"])
+        self.assertTrue(all(d.absorb_minutes == bac.ABSORB_MINUTES_FOOD for d in drinks))
+        self.assertAlmostEqual(sum(d.grams for d in drinks), logbook.entry_grams(entry))
+        old = {"time": "2026-10-25T20:00:00", "count": 3, "ml": 330, "abv": 5}  # logged before spreading existed
+        self.assertEqual({d.time for d in logbook.entry_drinks(old)}, {drinks[0].time})
+
+    def test_format_duration_reads_back(self):
+        for minutes, text in ((150, "2h30m"), (60, "1h"), (45, "45 min"), (0, "0 min")):
+            self.assertEqual(logbook.format_duration(minutes), text)
+            self.assertEqual(bac.parse_duration(text), timedelta(minutes=minutes))
+
+    def test_recent_drops_entries_older_than_a_day(self):
+        now = datetime(2026, 10, 26, 8, 0)
+        log = [{"time": (now - timedelta(hours=h)).isoformat()} for h in (25, 23, 1)]
+        self.assertEqual(len(logbook.recent(log, now)), 2)
+
+    def test_unreadable_file_is_moved_aside_not_overwritten(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text('{"profile": {"sex": "male", "weight": 80}, "log": [', encoding="utf-8")
+        with self.assertRaises(logbook.StateError):
+            logbook.load_state(self.path)
+        self.assertFalse(self.path.exists())
+        backups = list(self.path.parent.glob("state.unreadable-*.json"))
+        self.assertEqual(len(backups), 1)
+        self.assertIn('"weight": 80', backups[0].read_text(encoding="utf-8"))
+        self.assertEqual(logbook.load_state(self.path)["log"], [])
+
+    def test_save_leaves_no_temp_file(self):
+        logbook.save_state({"log": []}, self.path)
+        self.assertEqual([p.name for p in self.path.parent.iterdir()], ["state.json"])
+
+    def test_old_naive_times_mix_with_new_aware_ones(self):
+        now = datetime(2026, 10, 26, 8, 0).astimezone()
+        log = [{"time": "2026-10-26T07:00:00"}, {"time": (now - timedelta(hours=2)).isoformat()}]
+        self.assertEqual(len(logbook.recent(log, now)), 2)
+        self.assertEqual(sorted(log, key=logbook.entry_time)[0], log[1])
+
+    def test_implausible_watson_falls_back_to_the_default(self):
+        r, how = logbook.body_water({"sex": "female", "age": 30, "height": 250, "weight": 30})
+        self.assertEqual(r, 0.55)
+        self.assertIn("implausible", how)
+
+    def test_profile_r_uses_watson_only_with_age_and_height(self):
+        self.assertEqual(logbook.profile_r({"sex": "male", "weight": 80}), 0.68)
+        self.assertAlmostEqual(logbook.profile_r({"sex": "male", "weight": 80, "age": 35, "height": 180}), 0.709, places=3)
+
+
+class LegalToDriveTest(unittest.TestCase):
+    START = datetime(2026, 10, 31, 20, 0).astimezone()
+
+    def series(self, grams):
+        """(typical, slow) BAC series for one drink of `grams` at START, for an 80 kg man."""
+        return [bac.simulate([bac.Drink(self.START, grams)], 80, 0.68, bac.ELIM_RATES[k])
+                for k in ("typical", "slow")]
+
+    def test_a_plan_over_the_limit_gives_when_and_the_slow_time(self):
+        typical, slow = self.series(60)
+        t, text, colour = logbook.legal_to_drive(typical, slow, 35)
+        self.assertEqual(t, bac.time_below(typical, 0.05))
+        fmt, t_slow = bac.fmt, bac.time_below(slow, 0.05)
+        wait, wait_slow = (logbook.format_duration((x - self.START) / bac.MINUTE) for x in (t, t_slow))
+        self.assertEqual(text, f"Legal to drive again from about {fmt(t)} ({wait} after your first drink), "
+                               f"or {fmt(t_slow)} ({wait_slow} after your first drink) if you clear alcohol slowly")
+        self.assertEqual(colour, logbook.RED)
+
+    def test_tonight_gives_the_wait_from_now_rounded_up(self):
+        typical, slow = self.series(60)
+        t, t_slow = bac.time_below(typical, 0.05), bac.time_below(slow, 0.05)
+        now = t - timedelta(hours=2, minutes=14, seconds=30)
+        _, text, _ = logbook.legal_to_drive(typical, slow, 35, now)
+        self.assertIn(f"{bac.fmt(t)} (in 2h15m), or ", text)
+        now = t + timedelta(minutes=1)
+        _, text, _ = logbook.legal_to_drive(typical, slow, 35, now)
+        self.assertIn(f"not until {bac.fmt(t_slow)} (in {logbook.format_duration((t_slow - now) / bac.MINUTE)})",
+                      text)
+
+    def test_under_20_means_back_to_zero(self):
+        typical, slow = self.series(10)
+        t, text, _ = logbook.legal_to_drive(typical, slow, 19)
+        self.assertEqual(t, typical[-1][0])
+        self.assertIn(bac.fmt(slow[-1][0]), text)
+
+    def test_never_over_the_limit(self):
+        t, text, colour = logbook.legal_to_drive(*self.series(10), None)
+        self.assertIsNone(t)
+        self.assertEqual(text, "Legal to drive the whole time: under the 0.05% adult limit "
+                               "(assuming you're 20 or over)")
+        self.assertEqual(colour, logbook.GREEN)
+
+    def test_now_against_the_typical_and_slow_times(self):
+        typical, slow = self.series(60)
+        t, t_slow = bac.time_below(typical, 0.05), bac.time_below(slow, 0.05)
+        for now, start, colour in ((self.START + timedelta(hours=1), "Legal to drive again", logbook.RED),
+                                   (t + (t_slow - t) / 2, "Probably legal to drive now", logbook.ORANGE),
+                                   (t_slow, "Legal to drive now", logbook.GREEN)):
+            _, text, got = logbook.legal_to_drive(typical, slow, 35, now)
+            self.assertTrue(text.startswith(start), text)
+            self.assertEqual(got, colour)
+
+
+LAGER = {"name": "Test Lager", "type": "beer", "abv": 5.0, "pour": False,
+         "units": [{"label": "can/bottle", "ml": 330}, {"label": "pint", "ml": 568}]}
+GIN = {"name": "Test Gin", "type": "spirit", "abv": 40.0, "pour": True,
+       "units": [{"label": "shot", "ml": 15}, {"label": "double", "ml": 30}]}
+MYSTERY = {"name": "Mystery Ale", "type": "beer", "abv": None, "pour": False, "units": [{"label": "can", "ml": 330}]}
+NOW = datetime(2026, 10, 31, 23, 0).astimezone()
+
+
+class CheckProfileTest(unittest.TestCase):
+    def test_reads_numbers_and_blanks(self):
+        self.assertEqual(logbook.check_profile("male", "35", "80", "180"),
+                         {"sex": "male", "age": 35.0, "weight": 80.0, "height": 180.0})
+        self.assertEqual(logbook.check_profile("female", " ", "60", ""),
+                         {"sex": "female", "age": None, "weight": 60.0, "height": None})
+
+    def test_says_what_is_wrong(self):
+        with self.assertRaisesRegex(ValueError, "must be numbers"):
+            logbook.check_profile("male", "", "", "")
+        with self.assertRaises(ValueError) as caught:
+            logbook.check_profile("male", "17", "80", "300")
+        self.assertEqual(str(caught.exception).splitlines(),
+                         ["Age must be between 18 and 120.", "Height is in cm, between 100 and 250."])
+
+
+class MatchingDrinksTest(unittest.TestCase):
+    def test_every_word_type_filter_and_favourites_first(self):
+        catalogue = [LAGER, GIN, MYSTERY]
+        names = lambda *a: [d["name"] for d in logbook.matching_drinks(catalogue, *a)]  # noqa: E731
+        self.assertEqual(names("", "", []), ["Test Lager", "Test Gin", "Mystery Ale"])
+        self.assertEqual(names("", "", ["Mystery Ale"]), ["Mystery Ale", "Test Lager", "Test Gin"])
+        self.assertEqual(names("test", "spirit", []), ["Test Gin"])
+        self.assertEqual(names("lager BEER", "", []), ["Test Lager"])  # the type counts as a word
+        self.assertEqual(names("lager gin", "", []), [])
+
+
+class FirstServeTest(unittest.TestCase):
+    def test_default_serve_when_the_drink_has_it(self):
+        self.assertEqual(logbook.first_serve(LAGER, {"beer": 568})["label"], "pint")
+        self.assertEqual(logbook.first_serve(LAGER, {"beer": 440})["label"], "can/bottle")
+        self.assertEqual(logbook.first_serve(LAGER, {})["label"], "can/bottle")
+        self.assertIsNone(logbook.first_serve(None, {"beer": 568}))
+
+    def test_suggested_over_paces_one_every_half_hour(self):
+        self.assertEqual(logbook.suggested_over(1), "")
+        self.assertEqual(logbook.suggested_over(3), "1h")
+
+
+class MakeEntryTest(unittest.TestCase):
+    def make(self, drink=LAGER, serve=None, search="", qty="1", over="", when="now", food=False, **kw):
+        return logbook.make_entry(drink, serve if serve is not None else {"unit": 1}, search, qty, over, when,
+                                  food, NOW, **kw)
+
+    def test_a_listed_unit_other_amount_and_spirit_pour(self):
+        self.assertEqual(self.make(food=True), {"name": "Test Lager", "abv": 5.0, "unit": "pint", "ml": 568,
+                                                "count": 1, "food": True, "time": NOW.isoformat()})
+        e = self.make(serve={"unit": logbook.OTHER, "other_ml": "400"})
+        self.assertEqual((e["unit"], e["ml"]), ("other", 400))
+        e = self.make(GIN, {"spirit_ml": "30", "mixer_ml": ""})
+        self.assertEqual((e["unit"], e["ml"], e["mixer"]), ("poured", 30, 0))
+
+    def test_custom_drink_from_the_search(self):
+        e = self.make(None, {}, search=" 500ml 6% ")
+        self.assertEqual((e["name"], e["abv"], e["ml"]), ("Custom 6%", 6.0, 500))
+        self.assertNotIn("unit", e)
+
+    def test_nothing_to_log(self):
+        with self.assertRaises(logbook.NothingPicked):
+            self.make(None, {}, search="lager")
+        with self.assertRaises(logbook.NoAbv) as caught:
+            self.make(MYSTERY, {"unit": 0})
+        self.assertIs(caught.exception.drink, MYSTERY)
+
+    def test_an_edited_drink_keeps_its_logged_abv(self):
+        old = {"name": "Test Lager", "abv": 4.0}
+        self.assertEqual(self.make(editing=old)["abv"], 4.0)
+        self.assertEqual(self.make(GIN, {"spirit_ml": "30"}, editing=old)["abv"], 40.0)
+
+    def test_qty_is_spread_over_and_cant_run_past_now(self):
+        e = self.make(qty="3", over="1h", when="9pm")
+        self.assertEqual((e["count"], e["spread_minutes"]), (3, 60))
+        self.assertEqual(logbook.entry_time(e), NOW.replace(hour=21))
+        with self.assertRaisesRegex(ValueError, "after now"):
+            self.make(qty="3", over="3h", when="9pm")
+        with self.assertRaisesRegex(ValueError, "Over must be"):
+            self.make(qty="3", over="soon", when="9pm")
+        with self.assertRaisesRegex(ValueError, "Qty must be"):
+            self.make(qty="0")
+
+    def test_times_too_old_or_too_far_ahead(self):
+        with self.assertRaisesRegex(ValueError, "more than 24 hours ago"):
+            self.make(when="25h ago")
+        self.assertEqual(logbook.entry_time(self.make(when="in 2h", planning=True)), NOW + timedelta(hours=2))
+        with self.assertRaisesRegex(ValueError, "more than 7 days away"):
+            self.make(when="in 200h", planning=True)
+
+
+class SummariseTest(unittest.TestCase):
+    PROFILE = {"sex": "male", "weight": 80}
+
+    def pint(self, at):
+        return {"name": "Test Lager", "abv": 5.0, "unit": "pint", "ml": 568, "count": 1, "food": False,
+                "time": at.isoformat()}
+
+    def test_before_there_is_anything_to_estimate(self):
+        s = logbook.summarise({}, [], NOW)
+        self.assertEqual((s.headline, s.roadside_bac, s.series), ("--", None, None))
+        self.assertIn("profile", s.details)
+        s = logbook.summarise(self.PROFILE, [], NOW)
+        self.assertEqual((s.headline, s.roadside_bac), ("0.000%", 0.0))
+        s = logbook.summarise(self.PROFILE, [], NOW, planning=True)
+        self.assertEqual((s.headline, s.roadside_bac), ("--", None))
+
+    def test_tonight_is_about_now(self):
+        log = [self.pint(NOW - timedelta(minutes=40)), self.pint(NOW - timedelta(minutes=20))]
+        s = logbook.summarise(self.PROFILE, log, NOW)
+        typical = s.series[0]
+        self.assertEqual(s.roadside_bac, bac.bac_at(typical, NOW))
+        self.assertEqual(s.headline, f"{s.roadside_bac:.3f}% now")
+        self.assertEqual(s.colour, logbook.bac_colour(s.roadside_bac))
+        self.assertIn("standard drinks", s.details)
+        self.assertTrue(s.legal_text.startswith("Legal to drive again from about"), s.legal_text)
+        self.assertEqual(s.legal_time, bac.time_below(typical, 0.05))
+
+    def test_a_plan_is_about_its_peak(self):
+        s = logbook.summarise(self.PROFILE, [self.pint(NOW + timedelta(hours=2))], NOW, planning=True)
+        peak_t, peak = max(s.series[0], key=lambda p: p[1])
+        self.assertEqual((s.roadside_bac, s.peak_time), (peak, peak_t))
+        self.assertTrue(s.headline.startswith("Peak "), s.headline)
+
+    def test_colours_follow_the_limits(self):
+        self.assertEqual([logbook.bac_colour(b) for b in (0.0, 0.05, 0.08)], ["", logbook.ORANGE, logbook.RED])
