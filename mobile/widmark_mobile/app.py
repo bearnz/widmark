@@ -80,10 +80,12 @@ def no_inset_padding(tabs):
 
 
 def handle_back(app):
-    """Send Android's Back button to app.back while app.track_back has it enabled. Toga registers
-    a back callback, off by default, so Back leaves the app until it's switched on."""
+    """Send Android's Back button to app.back. Toga registers a back callback but leaves it off,
+    and then Back closes the app: on reopening, Python starts it again in the same process and
+    its refresh loop breaks (its Future belongs to the old event loop)."""
     if toga.platform.current_platform == "android":
         app._impl.android_handleOnBackPressed = app.back
+        app._impl.back_callback.setEnabled(True)
 
 
 def on_long_press(detailed_list, handler):
@@ -138,8 +140,7 @@ class Widmark(toga.App):
         self.profile = Profile(self)
         self.picker = Picker(self)
         self.serve = Serve(self)
-        self.tabs = toga.OptionContainer(content=[("Tonight", self.tonight.root), ("Profile", self.profile.root)],
-                                         on_select=lambda w, **kw: self.track_back())
+        self.tabs = toga.OptionContainer(content=[("Tonight", self.tonight.root), ("Profile", self.profile.root)])
         no_inset_padding(self.tabs)
         self.page = None  # the page shown in place of the tabs
         handle_back(self)
@@ -148,7 +149,8 @@ class Widmark(toga.App):
         self.main_window.on_resize = lambda window, **kw: self.loop.call_soon(self.rewrap)
         self.wrapped_at = None  # the width (in characters) the text was last wrapped to
         self.main_window.show()
-        self.show_tab("Profile" if not self.data["profile"].get("weight") else "Tonight")
+        if not self.data["profile"].get("weight"):
+            self.tabs.current_tab = "Profile"
         self.refresh()
 
     async def on_running(self):
@@ -189,26 +191,24 @@ class Widmark(toga.App):
         """Show a page in place of the tabs (None for the tabs again)."""
         self.page = page
         self.main_window.content = page.root if page else self.tabs
-        self.track_back()
-
-    def show_tab(self, name):
-        self.tabs.current_tab = name
-        self.track_back()
-
-    def track_back(self):
-        """Let Back leave the app only from the Tonight tab; anywhere else it's self.back's."""
-        callback = getattr(self._impl, "back_callback", None)  # Android only
-        if callback is not None:
-            callback.setEnabled(self.page is not None or self.tabs.current_tab.text != "Tonight")
 
     def back(self):
-        """Android's Back button, away from the Tonight tab: back to the page before."""
+        """Android's Back button: back to the page before, Profile back to Tonight, and from
+        Tonight to the home screen."""
         if self.page is self.serve:
             self.serve.back(None)
         elif self.page is not None:
             self.go(None)
+        elif self.tabs.current_tab.text != "Tonight":
+            self.tabs.current_tab = "Tonight"
         else:
-            self.show_tab("Tonight")
+            self.leave()
+
+    def leave(self):
+        """Go to the home screen, leaving the app running as it is, as Android 12 on does for
+        an app's first screen."""
+        if toga.platform.current_platform == "android":
+            self._impl.native.moveTaskToBack(True)
 
     def toggle_favourite(self, name):
         """Pin a drink to the top of the list, or unpin it."""
@@ -487,7 +487,7 @@ class Profile:
             return
         self.app.data["profile"] = profile
         self.app.save()
-        self.app.show_tab("Tonight")
+        self.app.tabs.current_tab = "Tonight"
 
 
 class Picker:
@@ -528,12 +528,14 @@ class Picker:
         if custom:
             self.custom.text = f"Log a custom drink: {custom[1]} ml at {custom[2]}%"
         if len(matches) > MAX_LISTED:
-            self.hint.text = f"{len(matches)} drinks: showing the first {MAX_LISTED}. Type to narrow it down."
+            hint = f"{len(matches)} drinks: showing the first {MAX_LISTED}. Type to narrow it down."
         elif search and not matches and not custom:
-            self.hint.text = self.app.wrap("Not listed? Type it as size and ABV, like 330ml 5%.")
+            hint = "Not listed? Type it as size and ABV, like 330ml 5%."
         else:
-            self.hint.text = self.app.wrap("Favourites (★) first. Tap a drink to add it, or press and hold "
-                                           "to pin or unpin it.")
+            hint = "Favourites (★) first. Tap a drink to add it."
+        if matches:
+            hint += " Press and hold a drink to pin it to the top, or unpin it."
+        self.hint.text = self.app.wrap(hint)
 
     def pin(self, drink):
         """Pin a drink to the top of the list, or unpin it, and show the top of the list."""
@@ -756,7 +758,7 @@ class Serve:
         log.sort(key=logbook.entry_time)
         self.app.save()
         self.app.go(None)
-        self.app.show_tab("Tonight")
+        self.app.tabs.current_tab = "Tonight"
 
 
 def main():
