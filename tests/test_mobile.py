@@ -171,10 +171,10 @@ class MobileTest(unittest.TestCase):
         self.add("Test Lager", when="1h ago")
         self.add("Test Lager", when="now")
         newest = app.tonight.log_box.children[0]
-        meal, remove = newest.children[2].children
+        edit, meal, remove = newest.children[2].children
         meal.on_press()
         self.assertEqual([e["food"] for e in self.saved()["log"]], [False, True])
-        app.tonight.log_box.children[0].children[2].children[1].on_press()
+        app.tonight.log_box.children[0].children[2].children[2].on_press()
         self.assertEqual(len(self.saved()["log"]), 1)
 
         async def yes(dialog):
@@ -183,6 +183,97 @@ class MobileTest(unittest.TestCase):
         self.run_async(app.tonight.clear_all(None))
         self.assertEqual(self.saved()["log"], [])
         self.assertEqual(app.tonight.clear_button.style.display, "none")
+
+    def edit(self, index, **form):
+        """Press Edit on the log's entry at index (oldest first), change the form and save."""
+        rows = self.app.tonight.log_box.children  # newest first
+        rows[len(rows) - 1 - index].children[2].children[0].on_press()
+        for name, value in form.items():
+            getattr(self.app.serve, name).value = value
+        self.run_async(self.app.serve.add(None))
+
+    def test_edit_fills_in_the_form_and_saves_over_the_drink(self):
+        app = self.start({"profile": PROFILE})
+        self.add("Test Lager", unit="pint (568 ml)", qty=3, over="1h30m", when="9pm", food=True)
+        self.add("Test Lager", when="now")
+        app.tonight.log_box.children[1].children[2].children[0].on_press()  # the 9pm pints
+        serve = app.serve
+        self.assertIs(app.main_window.content, serve.root)
+        self.assertEqual(serve.title.text.replace("\n", " "), "Edit: Test Lager (5%)")
+        self.assertEqual(serve.add_button.text, "Save changes")
+        self.assertEqual((serve.unit.value, int(serve.qty.value), serve.over.value, serve.when.value, serve.food.value),
+                         ("pint (568 ml)", 3, "1h30m", "21:00", True))
+        serve.unit.value = "can/bottle (330 ml)"
+        serve.qty.value = 2
+        serve.when.value = "9:30pm"
+        self.run_async(serve.add(None))
+        log = self.saved()["log"]
+        self.assertEqual([(e["unit"], e["count"], e["spread_minutes"], e["food"]) for e in log[:1]],
+                         [("can/bottle", 2, 90, True)])
+        self.assertEqual(logbook.entry_time(log[0]), NOW.replace(hour=21, minute=30))
+        self.assertEqual(len(log), 2)
+        self.assertIs(app.main_window.content, app.tabs)
+        app.serve.open(CATALOGUE[0], "")  # adding again starts afresh
+        self.assertEqual((app.serve.add_button.text, app.serve.when.value), ("Add drink", "now"))
+
+    def test_an_edited_drink_keeps_its_abv(self):
+        self.start({"profile": PROFILE})
+        self.add("Test Lager", when="1h ago")
+        stronger = [dict(CATALOGUE[0], abv=6.0)] + CATALOGUE[1:]
+        app = self.start(self.saved(), catalogue=stronger)
+        self.edit(0, unit=logbook.OTHER, other_ml="400")
+        self.assertEqual([(e["abv"], e["unit"], e["ml"]) for e in self.saved()["log"]], [(5.0, "other", 400)])
+        app.tonight.edit(self.app.data["log"][0])
+        self.assertEqual((app.serve.unit.value, app.serve.other_ml.value), (logbook.OTHER, "400"))
+
+    def test_edit_a_spirit_pour_and_a_custom_drink(self):
+        app = self.start({"profile": PROFILE})
+        self.add("Test Gin", spirit_ml="30", mixer_ml="150", when="2h ago")
+        self.add("500ml 6%", when="1h ago")
+        app.tonight.edit(app.data["log"][0])
+        self.assertEqual((app.serve.spirit_ml.value, app.serve.mixer_ml.value), ("30", "150"))
+        self.run_async(app.serve.add(None))
+        self.edit(1, custom="440ml 7%")
+        log = self.saved()["log"]
+        self.assertEqual([(e["name"], e["ml"], e["abv"]) for e in log],
+                         [("Test Gin", 30, 40.0), ("Custom 7%", 440, 7.0)])
+
+    def test_a_drink_no_longer_listed_keeps_its_name_and_serve(self):
+        self.start({"profile": PROFILE})
+        self.add("Test Lager", unit="pint (568 ml)", when="2h ago")
+        self.add("Test Gin", spirit_ml="30", mixer_ml="150", when="1h ago")
+        app = self.start(self.saved(), catalogue=CATALOGUE[2:])
+        app.tonight.edit(app.data["log"][0])
+        self.assertEqual((app.serve.unit.value, app.serve.custom_box.style.display, app.serve.favourite.style.display),
+                         ("pint (568 ml)", "none", "none"))
+        self.run_async(app.serve.add(None))
+        self.edit(1, mixer_ml="200")
+        self.assertEqual([(e["name"], e["abv"], e["unit"], e["ml"], e.get("mixer")) for e in self.saved()["log"]],
+                         [("Test Lager", 5.0, "pint", 568, None), ("Test Gin", 40.0, "poured", 30, 200)])
+
+    def test_a_bad_edit_or_back_leaves_the_drink_as_it_was(self):
+        app = self.start({"profile": PROFILE})
+        self.add("Test Lager", when="1h ago")
+        before = self.saved()["log"]
+        self.edit(0, when="tomorrow")
+        self.assertTrue(self.told)
+        self.assertEqual(self.saved()["log"], before)
+        app.tonight.edit(app.data["log"][0])
+        app.serve.qty.value = 4
+        app.serve.back(None)
+        self.assertIs(app.main_window.content, app.tabs)
+        self.assertEqual(self.saved()["log"], before)
+
+    def test_text_is_wrapped_again_when_the_window_width_changes(self):
+        app = self.start({"profile": PROFILE})
+        self.add("Test Gin", spirit_ml="30", mixer_ml="150", qty=2, over="40 min", when="1h ago", food=True)
+        row = app.tonight.log_box.children[0].children[0]
+        self.assertNotIn("\n", row.text)
+        app.main_window.size = (200, 800)
+        app.rewrap()
+        row = app.tonight.log_box.children[0].children[0]  # rebuilt for the new width
+        self.assertIn("\n", row.text)
+        self.assertIn("\n", app.tonight.details.text)
 
     def test_roadside_check_can_be_turned_off_and_stays_off(self):
         app = self.start({"profile": PROFILE})
