@@ -11,7 +11,7 @@ from datetime import date, timedelta
 from tkinter import messagebox, simpledialog, ttk
 
 from widmark import bac, roadside
-from widmark_desktop import build_drinks, publish
+from widmark_desktop import build_drinks, phone, publish
 from widmark.logbook import (CATALOGUE, CUSTOM_RE, DEFAULT_SERVE_TYPES, GREEN, MAX_QTY, ORANGE, OTHER, RED,
                      STATE, TYPES, NoAbv, NothingPicked, StateError, amount, at_time, bac_colour, check_profile,
                      body_water, describe, entry_grams, entry_time, first_serve, format_duration,
@@ -207,6 +207,42 @@ class App(tk.Tk):
         if messagebox.askyesno(title, f"{done} {url}\n\nIt merges into main by itself once its secret scan passes. Open it?", parent=self):
             webbrowser.open(url)
 
+    def import_from_phone(self):
+        """Read the drink list edits made on the phone (over adb) into the ABV table, after
+        showing them, so they show up as edits here for Publish to push."""
+        title = "Import from phone"
+        self.configure(cursor="watch")
+        self.update_idletasks()
+        try:
+            edits = phone.fetch()
+            lines = build_drinks.apply_phone_edits(edits, self.sources, self.catalogue_path, dry_run=True)
+        except (phone.PhoneError, build_drinks.BuildError) as e:
+            messagebox.showerror(title, str(e), parent=self)
+            return
+        finally:
+            self.configure(cursor="")
+        new = [line for line in lines if not line.endswith("left out")]
+        if not new:
+            text = "The phone has no drink list edits." if not edits else "This list already has every edit made on the phone."
+            if lines:
+                text += "\n\n" + "\n".join(f"• {line}" for line in lines)
+            messagebox.showinfo(title, text, parent=self)
+            return
+        listed = "\n".join(f"• {line}" for line in lines)
+        if not messagebox.askyesno(title, f"Write these phone edits into the drink list?\n\n{listed}\n\n"
+                                   "Publish list changes… then pushes them to GitHub.", parent=self):
+            return
+        try:
+            build_drinks.apply_phone_edits(edits, self.sources, self.catalogue_path)
+        except build_drinks.BuildError as e:
+            messagebox.showerror(title, str(e), parent=self)
+            return
+        self.reload_catalogue()
+        self.refilter()
+        messagebox.showinfo(title, f"Imported {len(new)} edit{'s' if len(new) > 1 else ''}; they're listed in "
+                            "dark yellow until published. The phone keeps them until its next build has them.",
+                            parent=self)
+
     def _roadside_changed(self):
         self.data["roadside_check"] = self.roadside_on.get()
         self.save()
@@ -348,7 +384,10 @@ class Session(ttk.Frame):
         self.abv_button = ttk.Button(row, text="Set ABV…", command=self.set_abv)
         self.abv_button.pack(side="left", padx=6)
         ttk.Button(row, text="Add to list…", command=self.new_drink).pack(side="left")
-        ttk.Button(box, text="Publish list changes…", command=self.app.publish_list).pack(anchor="w", pady=(0, 4))
+        row = ttk.Frame(box)
+        row.pack(fill="x", pady=(0, 4))
+        ttk.Button(row, text="Import from phone…", command=self.app.import_from_phone).pack(side="left")
+        ttk.Button(row, text="Publish list changes…", command=self.app.publish_list).pack(side="left", padx=6)
 
         # How it was served: one of the drink's units, or for spirits the mL poured plus mixer.
         # A beer or cider starts on the serve saved as the default for its type.

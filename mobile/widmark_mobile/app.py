@@ -2,8 +2,10 @@
 
 Toga, built for Android by Briefcase (android.bat). The estimate, its wording and the checks on
 what's typed all come from logbook.py, shared with the desktop app, so the two agree. The drink
-list is read-only here: it's the drinks.json the app was built with. Estimate only: never use it
-to decide whether you're fit to drive.
+list is the drinks.json the app was built with; ABVs, serves and drinks changed or added here are
+kept apart in list_edits.json and laid over it (list_edits.py) until the desktop app imports
+them (Import from phone) and a new build has them. Estimate only: never use it to decide
+whether you're fit to drive.
 """
 import asyncio
 import json
@@ -12,7 +14,7 @@ import textwrap
 import toga
 from toga.constants import Baseline
 
-from widmark import bac, logbook, roadside
+from widmark import bac, list_edits, logbook, roadside
 
 # Mid-tones, so text and the chart read on Android's light and dark themes alike.
 SHADES = {logbook.GREEN: "#43a047", logbook.ORANGE: "#fb8c00", logbook.RED: "#e53935"}
@@ -27,8 +29,11 @@ CHART_LEFT, CHART_RIGHT = 34, 22  # the chart's room either side of its time axi
 SLIDER_INSET = 22  # how far in from its sides a Material slider's thumb travels (measured on the phone)
 ROADSIDE_NOTE = "NZ law as of October 2026, for a first offence. Not legal advice."
 DISCLAIMER = "Estimate only. Individual BAC varies widely; don't drive on these numbers."
-NO_ABV = ("{name} has no ABV yet. Set it in the desktop app (Set ABV), or log it here as a "
-          "custom drink with the ABV from its label, like 330ml 5%.")
+NO_ABV = "{name} has no ABV yet. Set it from its label with Edit ABV or serves."
+EDITS_NOTE = ("Kept on this phone until the desktop app's Import from phone (over USB) adds it to the "
+              "drink list for everyone.")
+SERVES_HINT = "A name and ml each, split by ;  like: can 330; pint 568. The first is picked first."
+POUR_HINT = "Quick picks for the pour, a name and ml each, split by ;  like: shot 15; double 30"
 
 
 def paint(label, colour):
@@ -134,12 +139,20 @@ class Widmark(toga.App):
         except logbook.StateError as e:
             self.data = logbook.load_state(self.state_path)
             self.warning = str(e)
-        self.catalogue = self._catalogue if self._catalogue is not None else logbook.load_catalogue()
+        self.base_catalogue = self._catalogue if self._catalogue is not None else logbook.load_catalogue()
+        # Drink list edits made here, beside state.json; those this build already has are dropped.
+        self.edits_path = self.state_path.with_name(list_edits.FILE)
+        saved = list_edits.load(self.edits_path)
+        self.edits = list_edits.prune(saved, self.base_catalogue)
+        if self.edits != saved:
+            list_edits.save(self.edits, self.edits_path)
+        self.catalogue = list_edits.apply(self.base_catalogue, self.edits)
         self.main_window = toga.MainWindow(title=self.formal_name)
         self.tonight = Tonight(self)
         self.profile = Profile(self)
         self.picker = Picker(self)
         self.serve = Serve(self)
+        self.list_edit = ListEdit(self)
         self.tabs = toga.OptionContainer(content=[("Tonight", self.tonight.root), ("Profile", self.profile.root)])
         no_inset_padding(self.tabs)
         self.page = None  # the page shown in place of the tabs
@@ -197,6 +210,8 @@ class Widmark(toga.App):
         Tonight to the home screen."""
         if self.page is self.serve:
             self.serve.back(None)
+        elif self.page is self.list_edit:
+            self.list_edit.back(None)
         elif self.page is not None:
             self.go(None)
         elif self.tabs.current_tab.text != "Tonight":
@@ -218,6 +233,11 @@ class Widmark(toga.App):
         else:
             favourites.append(name)
         logbook.save_state(self.data, self.state_path)
+
+    def save_edits(self):
+        """Save the drink list edits and lay them over the list again."""
+        list_edits.save(self.edits, self.edits_path)
+        self.catalogue = list_edits.apply(self.base_catalogue, self.edits)
 
     async def tell(self, title, text, error=False):
         dialog = toga.ErrorDialog if error else toga.InfoDialog
@@ -499,12 +519,14 @@ class Picker:
         self.kind = toga.Selection(items=list(logbook.TYPES), on_change=self.filter)
         self.hint = toga.Label("", color=GREY)
         self.custom = toga.Button("", on_press=lambda w: app.serve.open(None, self.search.value))
+        self.add_to_list = toga.Button("", on_press=lambda w: app.list_edit.open_new(
+            self.search.value, logbook.TYPES[self.kind.value]))
         self.drinks = toga.DetailedList(primary_action=None, secondary_action=None, on_select=self.picked, flex=1)
         self.root = toga.Box(direction="column", margin=12, gap=6, children=[
             toga.Box(direction="row", gap=8, children=[
                 toga.Button("Back", on_press=lambda w: app.go(None)),
                 toga.Label("Add a drink", font_size=16, font_weight="bold")]),
-            self.search, self.kind, self.hint, self.custom, self.drinks,
+            self.search, self.kind, self.hint, self.custom, self.add_to_list, self.drinks,
         ])
 
     def open(self):
@@ -520,19 +542,25 @@ class Picker:
         fits = self.app.fits(LIST_TITLE, LIST_INDENT)
         self.drinks.data = [{"title": textwrap.shorten(("★ " if d["name"] in favourites else "") + d["name"], fits,
                                                        placeholder="…"),
-                             "subtitle": ("no ABV yet" if d["abv"] is None else f"{d['abv']:g}%") + f" · {d['type']}",
+                             "subtitle": ("no ABV yet" if d["abv"] is None else f"{d['abv']:g}%") + f" · {d['type']}"
+                                         + (" · edited here" if d.get("edited") else ""),
                              "drink": d} for d in matches[:MAX_LISTED]]
         on_long_press(self.drinks, lambda row: self.app.loop.call_soon(self.pin, row.drink))
         custom = logbook.CUSTOM_RE.fullmatch(search)
         show(self.custom, bool(custom))
         if custom:
             self.custom.text = f"Log a custom drink: {custom[1]} ml at {custom[2]}%"
+        named = any(d["name"].lower() == " ".join(search.lower().split()) for d in self.app.catalogue)
+        show(self.add_to_list, bool(search and not custom and not named))
+        if search:
+            self.add_to_list.text = textwrap.shorten(f"Add {' '.join(search.split())} to the list", self.app.fits(),
+                                                     placeholder="…")
         if len(matches) > MAX_LISTED:
             hint = f"{len(matches)} drinks: showing the first {MAX_LISTED}. Type to narrow it down."
         elif search and not matches and not custom:
-            hint = "Not listed? Type it as size and ABV, like 330ml 5%."
+            hint = "Not listed? Add it to the list, or type its size and ABV, like 330ml 5%."
         else:
-            hint = "Favourites (★) first. Tap a drink to add it."
+            hint = "Favourites (★) first. Tap a drink to add it, or one with no ABV to set it from its label."
         if matches:
             hint += " Press and hold a drink to pin it to the top, or unpin it."
         self.hint.text = self.app.wrap(hint)
@@ -549,7 +577,7 @@ class Picker:
         if row is None:
             return
         if row.drink["abv"] is None:
-            await self.app.tell("Add a drink", NO_ABV.format(name=row.drink["name"]))
+            self.app.list_edit.open(row.drink, came_from=self)
             return
         self.app.serve.open(row.drink, "")
 
@@ -566,6 +594,7 @@ class Serve:
         self.custom = toga.TextInput(placeholder="500ml 6%")
         self.custom_box = toga.Box(direction="column", gap=6, children=[toga.Label("Size and ABV"), self.custom])
         self.favourite = toga.Button("", on_press=self.toggle_favourite)
+        self.edit_drink = toga.Button("Edit ABV or serves", on_press=lambda w: app.list_edit.open(self.drink, came_from=self))
         # A listed beer, wine...: one of its units or any other amount, in ml.
         self.unit = toga.Selection(on_change=self.unit_changed)
         self.other_ml = toga.TextInput(placeholder="ml")
@@ -588,7 +617,7 @@ class Serve:
         self.food = toga.Switch("With a meal (slower absorption)")
         self.add_button = toga.Button("", on_press=self.add, margin_top=8)
         self.root = toga.ScrollContainer(horizontal=False, content=toga.Box(direction="column", margin=12, gap=6, children=[
-            toga.Button("Back", on_press=self.back), self.title, self.favourite, self.custom_box,
+            toga.Button("Back", on_press=self.back), self.title, self.favourite, self.edit_drink, self.custom_box,
             self.units_box, self.pour_box, toga.Label("Qty"), self.qty, self.over_label, self.over,
             toga.Label("When (the first one): now, 9pm, ~21:30, 1h30m ago"), self.when, self.food,
             self.add_button,
@@ -606,6 +635,7 @@ class Serve:
         self.custom.value = search.strip()
         show(self.custom_box, d is None)
         show(self.favourite, bool(d and not d.get("unlisted")))
+        show(self.edit_drink, bool(d and not d.get("unlisted") and not e))
         show(self.units_box, bool(d and not d["pour"]))
         show(self.pour_box, bool(d and d["pour"]))
         if d and d["pour"]:
@@ -759,6 +789,97 @@ class Serve:
         self.app.save()
         self.app.go(None)
         self.app.tabs.current_tab = "Tonight"
+
+
+class ListEdit:
+    """Change a listed drink's ABV and serves, or add a drink that isn't listed. The edits are kept
+    on the phone (list_edits.json) until the desktop app imports them, and used here meanwhile."""
+
+    def __init__(self, app):
+        self.app = app
+        self.drink, self.came_from = None, None  # drink None: adding one
+        self.title = toga.Label("", font_size=16, font_weight="bold")
+        self.name = toga.TextInput(placeholder="Its name, as on the label")
+        self.kinds = {label: kind for label, kind in logbook.TYPES.items() if kind}
+        self.kind = toga.Selection(items=list(self.kinds), on_change=self.kind_changed)
+        self.shown_kind = None
+        self.new_box = toga.Box(direction="column", gap=6, children=[
+            toga.Label("Name"), self.name, toga.Label("Type"), self.kind])
+        self.now = toga.Label("", color=GREY)
+        self.abv = toga.TextInput(placeholder="e.g. 5.2")
+        self.units = toga.TextInput()
+        self.units_hint = toga.Label("", color=GREY)
+        self.note = toga.Label("", color=GREY)
+        self.root = toga.ScrollContainer(horizontal=False, content=toga.Box(direction="column", margin=12, gap=6, children=[
+            toga.Button("Back", on_press=self.back), self.title, self.new_box, self.now,
+            toga.Label("ABV % from the label"), self.abv, toga.Label("Serves"), self.units, self.units_hint,
+            toga.Button("Save", on_press=self.save, margin_top=8), self.note,
+        ]))
+
+    def open(self, drink, came_from):
+        """Change a listed drink; Back and Save go back to came_from (the picker or serve form)."""
+        self.drink, self.came_from = drink, came_from
+        self.title.text = self.app.wrap(f"Edit: {drink['name']}", TITLE)
+        if drink["abv"] is None:
+            now = "No ABV yet" + (f" (an old guess was {drink['guess']:g}%)" if drink.get("guess") else "")
+        else:
+            now = f"Now {drink['abv']:g}%" + (f" ({drink['source']})" if drink.get("source") else "")
+        self.now.text = self.app.wrap(now + ". Leave ABV blank to keep it.")
+        self.abv.value = ""
+        self.units.value = list_edits.units_text(drink["units"])
+        self.show(drink["pour"], adding=False)
+
+    def open_new(self, name, kind):
+        """Add a drink that isn't listed, named as typed in the search."""
+        self.drink, self.came_from = None, self.app.picker
+        self.title.text = self.app.wrap("Add to the list", TITLE)
+        self.name.value = " ".join(name.split()) if not logbook.CUSTOM_RE.fullmatch(name.strip()) else ""
+        self.kind.value = next((label for label, k in self.kinds.items() if k == kind), "Beer")
+        self.shown_kind = None
+        self.kind_changed()
+        self.abv.value = ""
+        self.show(self.kinds[self.kind.value] == "spirit", adding=True)
+
+    def show(self, pour, adding):
+        show(self.new_box, adding)
+        show(self.now, not adding)
+        self.units_hint.text = self.app.wrap(POUR_HINT if pour else SERVES_HINT)
+        self.note.text = self.app.wrap(EDITS_NOTE)
+        self.app.go(self)
+
+    def kind_changed(self, *args, **kw):
+        """A new drink starts on its type's usual serves, unless they've been changed."""
+        kind = self.kinds.get(self.kind.value)
+        if self.shown_kind is None or self.units.value.strip() == list_edits.DEFAULT_UNITS.get(self.shown_kind):
+            self.units.value = list_edits.DEFAULT_UNITS.get(kind, "")
+        self.shown_kind = kind
+        if self.drink is None and kind:
+            self.units_hint.text = self.app.wrap(POUR_HINT if kind == "spirit" else SERVES_HINT)
+
+    def back(self, button, **kw):
+        if self.came_from is self.app.serve and self.drink:
+            self.app.serve.open(self.drink, "")
+        else:
+            self.app.picker.open()
+
+    async def save(self, button, **kw):
+        app = self.app
+        try:
+            if self.drink:
+                name = self.drink["name"]
+                list_edits.edit(app.edits, self.drink, self.abv.value, self.units.value, app.base_catalogue)
+            else:
+                name = list_edits.add(app.edits, self.name.value, self.kinds[self.kind.value], self.abv.value,
+                                      self.units.value, app.catalogue)
+        except ValueError as e:
+            await app.tell("Drink list", str(e), error=True)
+            return
+        app.save_edits()
+        drink = next(d for d in app.catalogue if d["name"] == name)
+        if drink["abv"] is None:
+            app.picker.open()
+        else:
+            app.serve.open(drink, "")
 
 
 def main():
