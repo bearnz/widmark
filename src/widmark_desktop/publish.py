@@ -12,16 +12,17 @@ branch (or main), so rows changed on main since this checkout was last pulled ar
 import csv
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
 from datetime import date
 from pathlib import Path
 
-REPO = Path(__file__).parent
+REPO = Path(__file__).resolve().parents[2]  # the checkout: src/widmark_desktop/ is two down
 WORKTREE = Path.home() / ".widmark" / "publish"
 CSV_PATH = "data/abv_sources.csv"
-CATALOGUE_PATH = "drinks.json"
+CATALOGUE_PATH = "src/widmark/drinks.json"
 BRANCH_PREFIX = "chore/data-"
 BASE = "main"
 DERIVED = ("status",)  # worked out by build_drinks.py, so not a change of its own
@@ -31,9 +32,10 @@ class PublishError(Exception):
     """Publishing stopped; the message says why. Nothing was pushed unless it says so."""
 
 
-def run(args, cwd, stdin=None):
+def run(args, cwd, stdin=None, env=None):
     try:
-        done = subprocess.run(args, cwd=cwd, input=stdin, capture_output=True, text=True, encoding="utf-8")
+        done = subprocess.run(args, cwd=cwd, input=stdin, capture_output=True, text=True, encoding="utf-8",
+                              env=env)
     except FileNotFoundError:
         raise PublishError(f"{args[0]} isn't installed, or isn't on PATH.") from None
     if done.returncode:
@@ -157,7 +159,10 @@ def publish(changes=None, today=None, repo=REPO, worktree=WORKTREE):
 
     sources = worktree / CSV_PATH
     sources.write_text(apply(changes, sources.read_text(encoding="utf-8-sig")), encoding="utf-8")
-    run([sys.executable, "build_drinks.py"], worktree)  # the branch's own build, so its drinks.json matches
+    # The branch's own build, so its drinks.json matches. The venv has this checkout's src installed,
+    # so PYTHONPATH puts the worktree's src first, or the checkout's build_drinks would run instead.
+    env = {**os.environ, "PYTHONPATH": str(worktree / "src")}
+    run([sys.executable, "-m", "widmark_desktop.build_drinks"], worktree, env=env)
     git("add", CSV_PATH, CATALOGUE_PATH, cwd=worktree)
     pushed = bool(git("diff", "--cached", "--name-only", cwd=worktree).strip())
     if pushed:

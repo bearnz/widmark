@@ -22,17 +22,18 @@ list them and ask for one. The app's Set ABV button writes into the manual colum
 through set_manual() and rebuilds, the same as editing the CSV by hand; its Add to
 list button appends a row for a drink that isn't listed through add_drink().
 
-Run it after editing the CSV:  uv run build_drinks.py
+Run it after editing the CSV:  uv run widmark-build-drinks
 """
 import csv
 import json
 import sys
 from pathlib import Path
 
-import bac
+from widmark import bac
 
-SOURCES = Path(__file__).parent / "data" / "abv_sources.csv"
-CATALOGUE = Path(__file__).parent / "drinks.json"
+ROOT = Path(__file__).resolve().parents[2]  # the checkout: src/widmark_desktop/ is two down
+SOURCES = ROOT / "data" / "abv_sources.csv"
+CATALOGUE = ROOT / "src" / "widmark" / "drinks.json"
 RETAILERS = {"liquorland": "Liquorland", "woolworths": "Woolworths", "new_world": "New World", "paknsave": "PAK'nSAVE"}
 COLUMNS = ("drink", "type", "units", *RETAILERS, "brewery", "guess", "manual", "status", "note")
 ABV_COLUMNS = (*RETAILERS, "brewery", "guess", "manual")

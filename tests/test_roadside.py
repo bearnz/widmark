@@ -1,6 +1,6 @@
 import unittest
 
-from roadside import breath_ug, check, legal_limit
+from widmark.roadside import breath_ug, check, legal_limit
 
 
 class RoadsideCheckTest(unittest.TestCase):

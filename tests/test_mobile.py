@@ -15,7 +15,7 @@ from unittest import mock
 
 os.environ["TOGA_BACKEND"] = "toga_dummy"
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "mobile"))
+sys.path[:0] = [str(ROOT / "mobile"), str(ROOT / "src")]  # android test runs with --no-project
 try:
     import toga  # noqa: F401
     import toga_dummy  # noqa: F401
@@ -24,9 +24,7 @@ except ImportError:
 else:
     from widmark_mobile import app as mobile
 
-import bac
-import logbook
-import roadside
+from widmark import bac, logbook, roadside
 
 NOW = datetime(2026, 12, 5, 23, 0).astimezone()
 CATALOGUE = [

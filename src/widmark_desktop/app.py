@@ -10,11 +10,9 @@ import webbrowser
 from datetime import date, timedelta
 from tkinter import messagebox, simpledialog, ttk
 
-import bac
-import build_drinks
-import roadside
-import publish
-from logbook import (CATALOGUE, CUSTOM_RE, DEFAULT_SERVE_TYPES, GREEN, MAX_QTY, ORANGE, OTHER, RED,
+from widmark import bac, roadside
+from widmark_desktop import build_drinks, publish
+from widmark.logbook import (CATALOGUE, CUSTOM_RE, DEFAULT_SERVE_TYPES, GREEN, MAX_QTY, ORANGE, OTHER, RED,
                      STATE, TYPES, NoAbv, NothingPicked, StateError, amount, at_time, bac_colour, check_profile,
                      body_water, describe, entry_grams, entry_time, first_serve, format_duration,
                      fmt_num, load_catalogue, load_state, make_entry, matching_drinks, move_old_state,

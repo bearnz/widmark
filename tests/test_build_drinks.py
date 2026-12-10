@@ -4,8 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import app
-import build_drinks
+from widmark_desktop import app, build_drinks
 
 
 def row(**values):
@@ -193,10 +192,10 @@ class InSyncTest(unittest.TestCase):
         build_drinks.build(tmp / "abv_sources.csv", tmp / "drinks.json")
         self.assertEqual(json.loads((tmp / "drinks.json").read_text(encoding="utf-8")),
                          json.loads(app.CATALOGUE.read_text(encoding="utf-8")),
-                         "drinks.json is stale: run uv run build_drinks.py")
+                         "drinks.json is stale: run uv run widmark-build-drinks")
         self.assertEqual((tmp / "abv_sources.csv").read_text(encoding="utf-8").splitlines(),
                          build_drinks.SOURCES.read_text(encoding="utf-8").splitlines(),
-                         "the CSV status column is stale: run uv run build_drinks.py")
+                         "the CSV status column is stale: run uv run widmark-build-drinks")
 
 
 if __name__ == "__main__":

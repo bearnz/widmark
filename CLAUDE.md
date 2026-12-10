@@ -9,7 +9,7 @@ app moves an old `~/.boozer-calc/state.json` to `~/.widmark` on first start.
 Desktop app (profile, NZ drink list, live estimate and chart):
 
 ```
-uv run app.py
+uv run widmark
 ```
 
 Your profile, the last 24 hours of drinks and your plan are saved to
@@ -64,7 +64,7 @@ again: back under the 0.05% adult limit (zero under 20) at the typical
 elimination rate, with the later time for a slow one, and how long until each:
 from now on the Current session tab, from the first drink on a plan.
 
-The drink list (`drinks.json`) is generated from `data/abv_sources.csv`: one row
+The drink list (`src/widmark/drinks.json`) is generated from `data/abv_sources.csv`: one row
 per product with its serving units, the ABV that Liquorland, Woolworths, New
 World and PAK'nSAVE each list, the ABV the brewery itself lists (Garage Project,
 Sawmill, and DB Breweries' brands; it wins over the retailers), all collected
@@ -73,24 +73,37 @@ and a `status` column flagging conflicts and drinks with no retailer ABV. Edit
 the CSV, then:
 
 ```
-uv run build_drinks.py
+uv run widmark-build-drinks
 ```
 
 One-off estimate from the command line:
 
 ```
-uv run bac.py -w 80kg --sex male --at 08:00 -d "2x pint 5% @20:00" -d "glass 13% @22:30" -d "shot @00:30"
+uv run widmark-bac -w 80kg --sex male --at 08:00 -d "2x pint 5% @20:00" -d "glass 13% @22:30" -d "shot @00:30"
 ```
 
 Drinks are `[N x] SIZE [ABV%] @HH:MM`; SIZE is mL, oz, or a preset (pint,
 schooner, can, bottle, glass, shot). List them in the order you had them and
 times roll past midnight. `--at` defaults to now; `--food` slows absorption;
-`--chart` prints an hourly timeline. `uv run bac.py -h` lists everything.
+`--chart` prints an hourly timeline. `uv run widmark-bac -h` lists everything.
 
 It uses the Widmark formula with linear absorption and constant elimination.
 The constants (r factors, elimination rates, absorption times, preset sizes)
 are typical values that haven't been checked against a source. It's an
 estimate only: never use it to decide whether you're fit to drive.
+
+## Layout
+
+- `src/widmark/`: bac.py, logbook.py, roadside.py and the generated drinks.json.
+  The shared code; Briefcase ships this whole folder to the phone, so keep it free
+  of GUI and desktop-only code.
+- `src/widmark_desktop/`: app.py (Tk), build_drinks.py, publish.py.
+- `pyproject.toml` installs both packages into the venv (uv_build, editable) and
+  defines the commands `widmark`, `widmark-bac` and `widmark-build-drinks`.
+- Because the venv imports the checkout's `src`, publish.py runs the publishing
+  worktree's build_drinks with `PYTHONPATH` set to that worktree's `src`.
+  Without it the checkout's build_drinks would run and rewrite the checkout's
+  own CSV.
 
 ## Android app
 
@@ -100,7 +113,7 @@ chart and its slider, legal to drive and the roadside check. Plan a session is
 desktop-only so far. Edit opens a drink in the serve form; one no longer in
 the list keeps its name and serve (the desktop edits it as a custom drink). Both apps get the estimate, its wording
 and the form checks from `logbook.py`, which must never import a GUI toolkit.
-Keep logic there rather than in app.py or the Toga UI, so the two can't drift.
+Keep logic there rather than in the desktop app.py or the Toga UI, so the two can't drift.
 
 `android.bat` runs Briefcase 0.4.8 through `uvx` on Python 3.12: Android gets
 the Python Briefcase runs on, and the repo's 3.15 pin has no Android build.

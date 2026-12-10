@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-import app
+from widmark_desktop import app
 
 
 class CatalogueTest(unittest.TestCase):
