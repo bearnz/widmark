@@ -4,40 +4,27 @@ a session on its own tab.
 Your profile, the last 24 hours of drinks and your plan are kept in ~/.widmark/state.json.
 Estimate only: never use it to decide whether you're fit to drive.
 """
-import json
-import math
 import os
-import re
 import tkinter as tk
 import webbrowser
-from datetime import date, datetime, timedelta
-from pathlib import Path
+from datetime import date, timedelta
 from tkinter import messagebox, simpledialog, ttk
 
 import bac
 import build_drinks
 import roadside
 import publish
+from logbook import (CATALOGUE, CUSTOM_RE, DEFAULT_SERVE_TYPES, GREEN, MAX_QTY, ORANGE, OTHER, RED,
+                     STATE, TYPES, NoAbv, NothingPicked, StateError, amount, bac_colour, check_profile,
+                     body_water, describe, entry_grams, entry_time, first_serve, format_duration,
+                     fmt_num, load_catalogue, load_state, make_entry, matching_drinks, move_old_state,
+                     optional_abv, recent, save_state, suggested_over, summarise, unit_text)
 
-CATALOGUE = build_drinks.CATALOGUE
-STATE = Path.home() / ".widmark" / "state.json"
-OLD_STATE = Path.home() / ".boozer-calc" / "state.json"  # before the rename to Widmark
-LOG_HOURS = 24  # drinks older than this drop off the log
-PLAN_DAYS = 7  # how far ahead a session can be planned
-MAX_QTY = 24
-PACE_MINUTES = 30  # default gap between drinks when a qty of them is logged at once
-AGE = (18, 120)
-HEIGHT_CM = (100, 250)
-CUSTOM_RE = re.compile(r"(\d+(?:\.\d+)?)\s*ml\s+(\d+(?:\.\d+)?)\s*%", re.IGNORECASE)
 HINT = "#666"
 EDITED = "#b8860b"  # dark yellow: a drink added or edited here and not yet committed
-GREEN, ORANGE, RED = "#2e7d32", "#d35400", "#c0392b"
 PROBE = "#7b3fa0"  # the chart's slider marker
-OTHER = "other amount"
 SEARCH_HINT = "Search, or type a custom drink like 500ml 6%"
 NOT_LISTED_HINT = "Not listed? Add to list… saves it for next time"
-DEFAULT_SERVE_TYPES = ("beer", "cider")  # types whose serve can be set as the one picked first
-TYPES = {"All": "", "Beer": "beer", "Cider": "cider", "Wine": "wine", "RTDs": "rtd", "Spirits": "spirit"}
 
 
 def work_area(root):
@@ -49,10 +36,6 @@ def work_area(root):
         if ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(rect), 0):  # SPI_GETWORKAREA
             return rect.bottom - rect.top
     return root.winfo_screenheight() - 80
-
-
-class StateError(Exception):
-    """state.json couldn't be read; it has been moved aside so nothing overwrites it."""
 
 
 class AlreadyOpen(Exception):
@@ -86,117 +69,6 @@ class StateLock:
 
     def release(self):
         self.file.close()
-
-
-def load_catalogue(path=CATALOGUE):
-    return json.loads(path.read_text(encoding="utf-8"))["drinks"]
-
-
-def load_state(path=STATE):
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError("not a JSON object")
-    except FileNotFoundError:
-        data = {}
-    except ValueError as e:  # includes JSONDecodeError and UnicodeDecodeError
-        backup = path.with_name(f"{path.stem}.unreadable-{datetime.now():%Y%m%d-%H%M%S}{path.suffix}")
-        path.replace(backup)
-        raise StateError(f"{path} couldn't be read ({e}), so it was moved to {backup.name} "
-                         f"and the app started with an empty profile and log.") from e
-    log = data.get("log", [])
-    for entry in log:  # older versions had one meal setting for the whole log
-        entry.setdefault("food", data.get("food", False))
-    return {"profile": data.get("profile", {}), "log": log, "plan": data.get("plan", []),
-            "favourites": data.get("favourites", []),
-            "roadside_check": data.get("roadside_check", data.get("cop_stop", True)),  # its name before Widmark
-            "default_serves": data.get("default_serves", {}), "default_pour": data.get("default_pour")}
-
-
-def move_old_state(old=OLD_STATE, new=STATE):
-    """Carry state.json over from the folder the app used before it was renamed Widmark."""
-    if old.exists() and not new.exists():
-        new.parent.mkdir(parents=True, exist_ok=True)
-        old.replace(new)
-
-
-def save_state(data, path=STATE):
-    """Write via a temporary file, so a crash mid-write can't leave a half-written state.json."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
-
-
-def entry_time(entry):
-    """A logged drink's time as an aware local datetime (entries from older versions are naive)."""
-    return datetime.fromisoformat(entry["time"]).astimezone()
-
-
-def recent(log, now):
-    cutoff = now.astimezone() - timedelta(hours=LOG_HOURS)
-    return [e for e in log if entry_time(e) >= cutoff]
-
-
-def entry_grams(entry):
-    return bac.alcohol_grams(entry["ml"], entry["abv"], entry["count"])
-
-
-def entry_drinks(entry):
-    """One log entry as bac.Drinks: qty drinks spread evenly from its time over spread_minutes."""
-    count = entry["count"]
-    gap = timedelta(minutes=entry.get("spread_minutes", 0)) / (count - 1) if count > 1 else timedelta(0)
-    absorb = bac.ABSORB_MINUTES_FOOD if entry.get("food") else bac.ABSORB_MINUTES
-    grams = bac.alcohol_grams(entry["ml"], entry["abv"])
-    return [bac.Drink(entry_time(entry) + i * gap, grams, absorb) for i in range(count)]
-
-
-def body_water(profile):
-    """(Widmark r, how it was worked out) for a saved profile."""
-    default = bac.WIDMARK_R[profile["sex"]]
-    if not (profile.get("age") and profile.get("height")):
-        return default, "default for sex; add age and height for a closer fit"
-    r = bac.watson_r(profile["sex"], profile["age"], profile["height"], profile["weight"])
-    if not bac.PLAUSIBLE_R[0] <= r <= bac.PLAUSIBLE_R[1]:
-        return default, f"default for sex: Watson gave an implausible {r:.2f}, check age, height and weight"
-    return r, "Watson, from age and height"
-
-
-def profile_r(profile):
-    return body_water(profile)[0]
-
-
-def estimate(profile, log):
-    """BAC series at typical, slow and fast elimination for the logged drinks."""
-    drinks = [d for e in log for d in entry_drinks(e)]
-    r = profile_r(profile)
-    return [bac.simulate(drinks, profile["weight"], r, bac.ELIM_RATES[k]) for k in ("typical", "slow", "fast")]
-
-
-def legal_to_drive(series, slow, age, now=None):
-    """(time, text, colour): when BAC is back under the NZ limit for your age at the typical
-    elimination rate, and how to say it, giving the slow rate's later time too.
-
-    Each time comes with the wait until it: from now, or for a plan (now is None, as it
-    hasn't happened yet) from the first drink. time is None if never over the limit.
-    """
-    limit = roadside.legal_limit(age)
-    what = "zero, the limit under 20" if not limit else (
-        f"the {limit:.2f}% adult limit" + (" (assuming you're 20 or over)" if age is None else ""))
-    t, t_slow = bac.time_below(series, limit), bac.time_below(slow, limit)
-    when = "now" if now is not None else "the whole time"
-
-    def at(time):
-        # Rounded up, so the wait never ends before the clock time shown.
-        wait = format_duration(math.ceil((time - (now or series[0][0])) / bac.MINUTE))
-        return f"{bac.fmt(time)} ({'in ' + wait if now else wait + ' after your first drink'})"
-
-    if t_slow is None or (now is not None and t_slow <= now):
-        return t, f"Legal to drive {when}: under {what}", GREEN
-    if t is None or (now is not None and t <= now):
-        return t, (f"Probably legal to drive {when}, under {what}, but not until "
-                   f"{at(t_slow)} if you clear alcohol slowly"), ORANGE
-    return t, f"Legal to drive again from about {at(t)}, or {at(t_slow)} if you clear alcohol slowly", RED
 
 
 class App(tk.Tk):
@@ -284,23 +156,10 @@ class App(tk.Tk):
 
     def save_profile(self):
         try:
-            weight = float(self.weight.get())
-            age = float(self.age.get()) if self.age.get().strip() else None
-            height = float(self.height.get()) if self.height.get().strip() else None
-        except ValueError:
-            messagebox.showerror("Profile", "Age, weight and height must be numbers.", parent=self)
+            self.data["profile"] = check_profile(self.sex.get(), self.age.get(), self.weight.get(), self.height.get())
+        except ValueError as e:
+            messagebox.showerror("Profile", str(e), parent=self)
             return
-        problems = []
-        if not bac.WEIGHT_KG[0] <= weight <= bac.WEIGHT_KG[1]:
-            problems.append(f"Weight is in kg, between {bac.WEIGHT_KG[0]} and {bac.WEIGHT_KG[1]}.")
-        if age is not None and not AGE[0] <= age <= AGE[1]:
-            problems.append(f"Age must be between {AGE[0]} and {AGE[1]}.")
-        if height is not None and not HEIGHT_CM[0] <= height <= HEIGHT_CM[1]:
-            problems.append(f"Height is in cm, between {HEIGHT_CM[0]} and {HEIGHT_CM[1]}.")
-        if problems:
-            messagebox.showerror("Profile", "\n".join(problems), parent=self)
-            return
-        self.data["profile"] = {"sex": self.sex.get(), "age": age, "weight": weight, "height": height}
         self.save()
 
     def reload_catalogue(self):
@@ -623,54 +482,22 @@ class Session(ttk.Frame):
     def add_drink(self):
         """Add the drink in the form, or save it over the one being edited."""
         d = self._selected()
-        custom = CUSTOM_RE.fullmatch(self.search.get().strip())
-        abv = d["abv"] if d else None
-        if d and self.editing and d["name"] == self.editing["name"]:
-            abv = self.editing["abv"]  # an edited drink keeps the ABV it was logged with
-        if d and abv is None:
+        if d and d["pour"]:
+            serve = {"spirit_ml": self.spirit_ml.get(), "mixer_ml": self.mixer_ml.get()}
+        elif self.unit.get() == OTHER:
+            serve = {"unit": OTHER, "other_ml": self.other_ml.get()}
+        else:
+            serve = {"unit": self.unit_pick.current()}
+        try:
+            entry = make_entry(d, serve, self.search.get(), self.qty.get(), self.over.get(), self.when.get(),
+                               self.food.get(), bac.now_local(), self.planning, self.editing)
+        except NoAbv:
             messagebox.showinfo("Add a drink", f"{d['name']} has no ABV yet. Use Set ABV… to enter the "
                                 "one on its label, then add it.", parent=self.app)
             return
-        try:
-            if d and d["pour"]:
-                entry = {"name": d["name"], "abv": abv, "unit": "poured",
-                         "ml": amount(self.spirit_ml.get(), "Spirit", 500),
-                         "mixer": amount(self.mixer_ml.get() or "0", "Mixer", 2000, least=0)}
-            elif d and self.unit.get() == OTHER:
-                entry = {"name": d["name"], "abv": abv, "unit": "other",
-                         "ml": amount(self.other_ml.get(), "Amount", 3000)}
-            elif d:
-                unit = d["units"][self.unit_pick.current()]
-                entry = {"name": d["name"], "abv": abv, "unit": unit["label"], "ml": unit["ml"]}
-            elif custom:
-                abv = bac.check_abv(float(custom[2]))
-                entry = {"name": f"Custom {abv:g}%", "abv": abv, "ml": amount(custom[1], "Drink size", 3000)}
-            else:
-                messagebox.showinfo("Add a drink", "Pick a drink from the list, or type one like 500ml 6%.",
-                                    parent=self.app)
-                return
-            entry["count"] = whole(self.qty.get())
-            now = bac.now_local()
-            if self.planning:
-                when = bac.parse_future_time(self.when.get(), now)
-                if when > now + timedelta(days=PLAN_DAYS):
-                    raise ValueError(f"That's more than {PLAN_DAYS} days away. Plan up to a week ahead.")
-            else:
-                when = bac.parse_approx_time(self.when.get(), now)
-            if when < now - timedelta(hours=LOG_HOURS):
-                raise ValueError(f"That's more than {LOG_HOURS} hours ago, so it would drop straight off the log. "
-                                 "Drinks that long ago no longer change the estimate much.")
-            if entry["count"] > 1:
-                spread = bac.parse_duration(self.over.get())
-                if spread is None or spread > timedelta(hours=LOG_HOURS):
-                    raise ValueError(f"Over must be how long the {entry['count']} drinks took, "
-                                     "e.g. 2h, 90 min or 1h30m (0 min if all at once).")
-                if not self.planning and when + spread > now + timedelta(minutes=1):
-                    raise ValueError(f"The last of those would be at {bac.fmt(when + spread)}, after now. "
-                                     "Set When to when the first one was, or shorten Over.")
-                entry["spread_minutes"] = spread / timedelta(minutes=1)
-            entry["food"] = self.food.get()
-            entry["time"] = when.isoformat()
+        except NothingPicked as e:
+            messagebox.showinfo("Add a drink", str(e), parent=self.app)
+            return
         except ValueError as e:
             messagebox.showerror("Edit a drink" if self.editing else "Add a drink", str(e), parent=self.app)
             return
@@ -738,7 +565,7 @@ class Session(ttk.Frame):
             count = 1
         self.over_entry.configure(state="normal" if count > 1 else "disabled")
         if not self._over_typed:
-            self.over.set(format_duration((count - 1) * PACE_MINUTES) if count > 1 else "")
+            self.over.set(suggested_over(count))
 
     def toggle_meal(self):
         for iid in self.tree.selection():
@@ -884,15 +711,10 @@ class Session(ttk.Frame):
         (after a favourite or ABV change) doesn't undo a half-filled form.
         """
         before = self._selected()
-        words = self.search.get().lower().split()
         favourites = set(self.app.data["favourites"])
-        kind = self.kind.get()
-        matches = [d for d in self.app.catalogue
-                   if kind in ("", d.get("type"))
-                   and all(w in f"{d['name']} {d.get('type', '')}".lower() for w in words)]
-        self.matches = sorted(matches, key=lambda d: d["name"] not in favourites)
+        self.matches = matching_drinks(self.app.catalogue, self.search.get(), self.kind.get(), favourites)
         search = self.search.get().strip()
-        not_listed = search and not matches and not CUSTOM_RE.fullmatch(search)
+        not_listed = search and not self.matches and not CUSTOM_RE.fullmatch(search)
         self.hint["text"] = NOT_LISTED_HINT if not_listed else SEARCH_HINT
         self.listbox.delete(0, "end")
         for i, d in enumerate(self.matches):
@@ -944,8 +766,7 @@ class Session(ttk.Frame):
             self.pour_row.pack(fill="x")
         else:
             units = d["units"] if d else []
-            default = self.app.data["default_serves"].get(d["type"]) if d else None
-            first = next((u for u in units if u["ml"] == default), units[0] if units else None)
+            first = first_serve(d, self.app.data["default_serves"])
             self.unit_pick["values"] = [unit_text(u) for u in units] + [OTHER]
             self.unit.set(unit_text(first) if first else OTHER)
             self.unit_row.pack(fill="x")
@@ -986,56 +807,20 @@ class Session(ttk.Frame):
         self.right.changed()  # the estimate's lines and roadside check come and go
         self.chart.delete("all")
         self.probe_row.pack_forget()
-        self.legal_label["text"] = ""
-        p = self.app.data["profile"]
-        if not p.get("weight"):
-            self.now_label.configure(text="--", foreground="")
-            self.detail_label["text"] = "Set up your profile to get an estimate."
-            self._show_roadside(None)
+        s = summarise(self.app.data["profile"], log, now, self.planning)
+        self.now_label.configure(text=s.headline, foreground=s.colour)
+        self.legal_label.configure(text=s.legal_text, foreground=s.legal_colour)
+        self.detail_label["text"] = s.details
+        self._show_roadside(s.roadside_bac)
+        if s.series is None:
             return
-        if not log and self.planning:
-            self.now_label.configure(text="--", foreground="")
-            self.detail_label["text"] = "Add the drinks you plan to have, e.g. 2 pints from 9pm."
-            self._show_roadside(None)
-            return
-        if not log:
-            self.now_label.configure(text="0.000%", foreground="")
-            self.detail_label["text"] = "No drinks in the last 24 hours."
-            self._show_roadside(0.0)
-            return
-
-        series, slow, fast = estimate(p, log)
-        current = bac.bac_at(series, now)
-        grams = sum(entry_grams(e) for e in log)
-        peak_t, peak = max(series, key=lambda s: s[1])
-        shown = peak if self.planning else current  # what the headline and roadside check are about
-        colour = RED if shown >= 0.08 else ORANGE if shown >= 0.05 else ""
-        lines = [f"{grams:.0f} g alcohol ({grams / bac.STANDARD_DRINK_G:.1f} standard drinks)"]
-        if self.planning:
-            self.now_label.configure(text=f"Peak {peak:.3f}% around {bac.fmt(peak_t)}", foreground=colour)
-            lines.append(f"Peak, fast to slow elimination: {max(b for _, b in fast):.3f}"
-                         f"-{max(b for _, b in slow):.3f}%")
-        else:
-            self.now_label.configure(text=f"{current:.3f}% now", foreground=colour)
-            lines += [f"Now, fast to slow elimination: {bac.bac_at(fast, now):.3f}-{bac.bac_at(slow, now):.3f}%",
-                      f"Peak {peak:.3f}% around {bac.fmt(peak_t)}"]
-        legal, text, legal_colour = legal_to_drive(series, slow, p.get("age"), None if self.planning else now)
-        self.legal_label.configure(text=text, foreground=legal_colour)
-        limit = roadside.legal_limit(p.get("age"))
-        for th in (0.08, 0.05):
-            t = bac.time_below(series, th)
-            if t and th != limit:  # the legal limit is in the line above
-                lines.append(f"Below {th:.2f}%: {bac.fmt(t)}")
-        lines.append(f"Zero: {bac.fmt(series[-1][0])}  (fast {bac.fmt(fast[-1][0])}, slow {bac.fmt(slow[-1][0])})")
-        self.detail_label["text"] = "\n".join(lines)
-        self._show_roadside(shown)
-        self.draw_chart(series, now, legal)
-        self._estimate = series, slow, fast
+        self.draw_chart(s.series[0], now, s.legal_time)
+        self._estimate = s.series
         t0, t1 = self._chart[:2]
         if self.probe is not None and not t0 <= self.probe <= t1:
             self.probe = None  # the drinks changed and the picked time is off the chart
         self.probe_row.pack(anchor="w", after=self.chart)
-        self._probe_default = peak_t if self.planning else now
+        self._probe_default = s.peak_time if self.planning else now
         self._place_probe(self.probe or self._probe_default)
 
     def reset_probe(self):
@@ -1067,7 +852,7 @@ class Session(ttk.Frame):
         c.delete("probe")
         c.create_line(x(t), top, x(t), bottom, fill=PROBE, tags="probe")
         c.create_oval(x(t) - 3, y(b) - 3, x(t) + 3, y(b) + 3, fill=PROBE, outline=PROBE, tags="probe")
-        colour = RED if b >= 0.08 else ORANGE if b >= 0.05 else ""
+        colour = bac_colour(b)
         self.probe_label.configure(foreground=colour, text=(
             f"At {bac.fmt(t)}: {b:.3f}%  (fast to slow elimination "
             f"{bac.bac_at(fast, t):.3f}-{bac.bac_at(slow, t):.3f}%)"))
@@ -1179,64 +964,6 @@ class NewDrinkDialog(simpledialog.Dialog):
 def ask_new_drink(parent, values):
     """The values entered in the Add to list box, starting from `values`; None if cancelled."""
     return NewDrinkDialog(parent, values).result
-
-
-def fmt_num(value):
-    return "" if value is None else f"{value:g}"
-
-
-def unit_text(unit):
-    return f"{unit['label']} ({unit['ml']:g} ml)"
-
-
-def describe(entry):
-    """How a logged drink reads in the log, e.g. 'Heineken, pint (568 ml) over 2h, with a meal'."""
-    if entry.get("unit") == "poured":
-        mixer = f" + {entry['mixer']:g} ml mixer" if entry.get("mixer") else ""
-        text = f"{entry['name']}, {entry['ml']:g} ml{mixer}"
-    elif entry.get("unit"):
-        text = f"{entry['name']}, {entry['unit']} ({entry['ml']:g} ml)"
-    else:
-        text = f"{entry['name']} ({entry['ml']:g} ml)"
-    if entry.get("count", 1) > 1 and entry.get("spread_minutes"):
-        text += f" over {format_duration(entry['spread_minutes'])}"
-    return text + (", with a meal" if entry.get("food") else "")
-
-
-def format_duration(minutes):
-    """150 -> '2h30m', 60 -> '1h', 45 -> '45 min' (parse_duration reads all of them back)."""
-    hours, mins = divmod(round(minutes), 60)
-    return f"{hours}h{mins}m" if hours and mins else f"{hours}h" if hours else f"{mins} min"
-
-
-def amount(text, what, most, least=0.1):
-    """Parse a mL amount from a form field, or raise ValueError with a message for the user."""
-    try:
-        value = float(text)
-    except ValueError:
-        value = None
-    if value is None or not least <= value <= most:
-        raise ValueError(f"{what} must be an amount in ml, up to {most}.")
-    return value
-
-
-def optional_abv(text):
-    """An ABV typed as '4.5' or '4.5%', or None if left blank."""
-    text = text.strip().rstrip("%").strip()
-    try:
-        return float(text) if text else None
-    except ValueError:
-        raise ValueError(f"ABV {text!r} isn't a number, e.g. 4.5 (or leave it blank).") from None
-
-
-def whole(text):
-    try:
-        count = int(text)
-    except ValueError:
-        count = 0
-    if not 1 <= count <= MAX_QTY:
-        raise ValueError(f"Qty must be a whole number from 1 to {MAX_QTY}.")
-    return count
 
 
 def main():
