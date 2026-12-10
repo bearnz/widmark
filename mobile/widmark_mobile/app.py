@@ -79,6 +79,37 @@ def no_inset_padding(tabs):
     tabs._impl.native_navigationview.setOnApplyWindowInsetsListener(tabs.no_inset_padding)
 
 
+def handle_back(app):
+    """Send Android's Back button to app.back while app.track_back has it enabled. Toga registers
+    a back callback, off by default, so Back leaves the app until it's switched on."""
+    if toga.platform.current_platform == "android":
+        app._impl.android_handleOnBackPressed = app.back
+
+
+def on_long_press(detailed_list, handler):
+    """Call handler(row) when a row of detailed_list is pressed and held, on Android. It replaces
+    Toga's own long press, which selects the row (opening the drink, here) before it offers the
+    list's actions. The rows are made anew whenever the data changes, so call it after each change."""
+    if toga.platform.current_platform != "android":
+        return
+    from android.view import HapticFeedbackConstants, View
+    from java import dynamic_proxy
+
+    class Hold(dynamic_proxy(View.OnLongClickListener)):
+        def __init__(self, row):
+            super().__init__()
+            self.row = row
+
+        def onLongClick(self, view):
+            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            handler(self.row)
+            return True  # handled: no tap follows
+
+    rows = detailed_list._impl._linear_layout
+    for i, row in enumerate(detailed_list.data):
+        rows.getChildAt(i).setOnLongClickListener(Hold(row))
+
+
 def unlisted(entry):
     """A stand-in drink for a logged entry whose drink isn't in the list (renamed, or logged
     from another list), so editing it keeps its name, ABV and how it was served."""
@@ -107,15 +138,17 @@ class Widmark(toga.App):
         self.profile = Profile(self)
         self.picker = Picker(self)
         self.serve = Serve(self)
-        self.tabs = toga.OptionContainer(content=[("Tonight", self.tonight.root), ("Profile", self.profile.root)])
+        self.tabs = toga.OptionContainer(content=[("Tonight", self.tonight.root), ("Profile", self.profile.root)],
+                                         on_select=lambda w, **kw: self.track_back())
         no_inset_padding(self.tabs)
+        self.page = None  # the page shown in place of the tabs
+        handle_back(self)
         self.main_window.content = self.tabs
         self.main_window.on_gain_focus = lambda window, **kw: self.refresh()  # back from another app
         self.main_window.on_resize = lambda window, **kw: self.loop.call_soon(self.rewrap)
         self.wrapped_at = None  # the width (in characters) the text was last wrapped to
         self.main_window.show()
-        if not self.data["profile"].get("weight"):
-            self.tabs.current_tab = "Profile"
+        self.show_tab("Profile" if not self.data["profile"].get("weight") else "Tonight")
         self.refresh()
 
     async def on_running(self):
@@ -154,7 +187,37 @@ class Widmark(toga.App):
 
     def go(self, page):
         """Show a page in place of the tabs (None for the tabs again)."""
+        self.page = page
         self.main_window.content = page.root if page else self.tabs
+        self.track_back()
+
+    def show_tab(self, name):
+        self.tabs.current_tab = name
+        self.track_back()
+
+    def track_back(self):
+        """Let Back leave the app only from the Tonight tab; anywhere else it's self.back's."""
+        callback = getattr(self._impl, "back_callback", None)  # Android only
+        if callback is not None:
+            callback.setEnabled(self.page is not None or self.tabs.current_tab.text != "Tonight")
+
+    def back(self):
+        """Android's Back button, away from the Tonight tab: back to the page before."""
+        if self.page is self.serve:
+            self.serve.back(None)
+        elif self.page is not None:
+            self.go(None)
+        else:
+            self.show_tab("Tonight")
+
+    def toggle_favourite(self, name):
+        """Pin a drink to the top of the list, or unpin it."""
+        favourites = self.data["favourites"]
+        if name in favourites:
+            favourites.remove(name)
+        else:
+            favourites.append(name)
+        logbook.save_state(self.data, self.state_path)
 
     async def tell(self, title, text, error=False):
         dialog = toga.ErrorDialog if error else toga.InfoDialog
@@ -424,7 +487,7 @@ class Profile:
             return
         self.app.data["profile"] = profile
         self.app.save()
-        self.app.tabs.current_tab = "Tonight"
+        self.app.show_tab("Tonight")
 
 
 class Picker:
@@ -459,6 +522,7 @@ class Picker:
                                                        placeholder="…"),
                              "subtitle": ("no ABV yet" if d["abv"] is None else f"{d['abv']:g}%") + f" · {d['type']}",
                              "drink": d} for d in matches[:MAX_LISTED]]
+        on_long_press(self.drinks, lambda row: self.app.loop.call_soon(self.pin, row.drink))
         custom = logbook.CUSTOM_RE.fullmatch(search)
         show(self.custom, bool(custom))
         if custom:
@@ -468,7 +532,15 @@ class Picker:
         elif search and not matches and not custom:
             self.hint.text = self.app.wrap("Not listed? Type it as size and ABV, like 330ml 5%.")
         else:
-            self.hint.text = "Favourites first. Tap a drink."
+            self.hint.text = self.app.wrap("Favourites (★) first. Tap a drink to add it, or press and hold "
+                                           "to pin or unpin it.")
+
+    def pin(self, drink):
+        """Pin a drink to the top of the list, or unpin it, and show the top of the list."""
+        self.app.toggle_favourite(drink["name"])
+        self.filter()
+        if self.drinks.data:
+            self.drinks.scroll_to_top()
 
     async def picked(self, widget, **kw):
         row = widget.selection
@@ -623,13 +695,7 @@ class Serve:
             return None
 
     def toggle_favourite(self, button, **kw):
-        favourites = self.app.data["favourites"]
-        name = self.drink["name"]
-        if name in favourites:
-            favourites.remove(name)
-        else:
-            favourites.append(name)
-        logbook.save_state(self.app.data, self.app.state_path)
+        self.app.toggle_favourite(self.drink["name"])
         self.show_buttons()
 
     def toggle_default_serve(self, button, **kw):
@@ -690,7 +756,7 @@ class Serve:
         log.sort(key=logbook.entry_time)
         self.app.save()
         self.app.go(None)
-        self.app.tabs.current_tab = "Tonight"
+        self.app.show_tab("Tonight")
 
 
 def main():
