@@ -12,3 +12,7 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+
+# Briefcase (the Android app)
+.briefcase/
+logs/

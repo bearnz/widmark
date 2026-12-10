@@ -5,3 +5,31 @@ description = "Desktop app and CLI that estimate blood alcohol (BAC) over time w
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
+
+# The phone app (mobile/widmark_mobile), built for Android by BeeWare Briefcase: see "Android app"
+# in README.md. android.bat runs these. Briefcase settings here win over the [project] table above.
+[tool.briefcase]
+project_name = "Widmark"
+bundle = "nz.bearnz"
+version = "0.1.0"
+url = "https://github.com/bearnz/widmark"
+license = "LicenseRef-Proprietary"  # a private repo with no open licence
+authors = [{name = "Josh"}]
+
+[tool.briefcase.app.widmark_mobile]
+formal_name = "Widmark"
+description = "Estimate your blood alcohol over time from the drinks you've had (Widmark formula)"
+# The shared modules ship as they are, with the drink list next to logbook.py, where it looks for it.
+sources = ["mobile/widmark_mobile", "bac.py", "roadside.py", "logbook.py", "drinks.json"]
+requires = []
+
+[tool.briefcase.app.widmark_mobile.windows]
+requires = ["toga-winforms~=0.6.0"]
+
+[tool.briefcase.app.widmark_mobile.android]
+requires = ["toga-android~=0.6.0"]
+base_theme = "Theme.Material3.DayNight"
+build_gradle_dependencies = [
+    "com.google.android.material:material:1.13.0",
+    "androidx.swiperefreshlayout:swiperefreshlayout:1.1.0",  # Toga's DetailedList (the drink list) needs it
+]

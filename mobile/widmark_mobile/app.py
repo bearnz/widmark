@@ -1,0 +1,525 @@
+"""Phone app: your profile, the drinks you've had in the last 24 hours and your estimated BAC.
+
+Toga, built for Android by Briefcase (android.bat). The estimate, its wording and the checks on
+what's typed all come from logbook.py, shared with the desktop app, so the two agree. The drink
+list is read-only here: it's the drinks.json the app was built with. Estimate only: never use it
+to decide whether you're fit to drive.
+"""
+import asyncio
+import json
+import textwrap
+
+import toga
+from toga.constants import Baseline
+
+import bac
+import logbook
+import roadside
+
+# Mid-tones, so text and the chart read on Android's light and dark themes alike.
+SHADES = {logbook.GREEN: "#43a047", logbook.ORANGE: "#fb8c00", logbook.RED: "#e53935"}
+LEVEL = {"clear": logbook.GREEN, "infringement": logbook.ORANGE, "court": logbook.RED}
+GREY, BLUE = "#8a8a8a", "#42a5f5"
+CHAR_PX = 6.4  # about how wide a character of label text is, for wrapping long lines (6.0 on the phone)
+BOLD, TITLE = 1.15, 1.8  # how much wider bold and title (16) characters are
+LIST_TITLE, LIST_INDENT = 1.6, 90  # a drink list title's characters, and the room the list keeps left of it
+MAX_LISTED = 60  # drinks listed at once: building a long list is slow on a phone
+TICK_SECONDS = 30
+ROADSIDE_NOTE = "NZ law as of October 2026, for a first offence. Not legal advice."
+DISCLAIMER = "Estimate only. Individual BAC varies widely; don't drive on these numbers."
+NO_ABV = ("{name} has no ABV yet. Set it in the desktop app (Set ABV), or log it here as a "
+          "custom drink with the ABV from its label, like 330ml 5%.")
+
+
+def paint(label, colour):
+    """Colour a label with one of logbook's colours, or "" for the theme's text colour."""
+    if colour:
+        label.style.color = SHADES.get(colour, colour)
+    else:
+        del label.style.color
+
+
+def show(widget, visible):
+    widget.style.display = "pack" if visible else "none"
+
+
+class Widmark(toga.App):
+    def __init__(self, *args, state_path=None, catalogue=None, **kwargs):
+        """state_path and catalogue override the phone's own (tests use them)."""
+        self._state_path, self._catalogue = state_path, catalogue
+        super().__init__(*args, **kwargs)
+
+    def startup(self):
+        self.state_path = self._state_path or self.paths.data / "state.json"
+        self.warning = None
+        try:
+            self.data = logbook.load_state(self.state_path)
+        except logbook.StateError as e:
+            self.data = logbook.load_state(self.state_path)
+            self.warning = str(e)
+        self.catalogue = self._catalogue if self._catalogue is not None else logbook.load_catalogue()
+        self.main_window = toga.MainWindow(title=self.formal_name)
+        self.tonight = Tonight(self)
+        self.profile = Profile(self)
+        self.picker = Picker(self)
+        self.serve = Serve(self)
+        self.tabs = toga.OptionContainer(content=[("Tonight", self.tonight.root), ("Profile", self.profile.root)])
+        self.main_window.content = self.tabs
+        self.main_window.on_gain_focus = lambda window, **kw: self.refresh()  # back from another app
+        self.main_window.show()
+        if not self.data["profile"].get("weight"):
+            self.tabs.current_tab = "Profile"
+        self.refresh()
+
+    async def on_running(self):
+        if self.warning:
+            await self.main_window.dialog(toga.InfoDialog("Saved data", self.warning))
+        while True:
+            await asyncio.sleep(TICK_SECONDS)
+            self.refresh()
+
+    def wrap(self, text, scale=1.0):
+        """text with its lines wrapped to the window's width (Android labels don't wrap). scale
+        is how much wider than plain label text its characters are: BOLD, or TITLE."""
+        chars = self.fits(scale)
+        return "\n".join(textwrap.fill(line, chars) if line else "" for line in text.split("\n"))
+
+    def fits(self, scale=1.0, margin=32):
+        """How many characters fit across the window (less margin) at scale."""
+        return max(16, int((self.main_window.size[0] - margin) / (CHAR_PX * scale)))
+
+    def save(self):
+        logbook.save_state(self.data, self.state_path)
+        self.refresh()
+
+    def refresh(self):
+        self.tonight.refresh()
+        self.profile.refresh()
+
+    def go(self, page):
+        """Show a page in place of the tabs (None for the tabs again)."""
+        self.main_window.content = page.root if page else self.tabs
+
+    async def tell(self, title, text, error=False):
+        dialog = toga.ErrorDialog if error else toga.InfoDialog
+        await self.main_window.dialog(dialog(title, self.wrap(text)))
+
+
+class Tonight:
+    """The Tonight tab: the estimate, roadside check and chart, then the drinks you've had."""
+
+    def __init__(self, app):
+        self.app = app
+        self.headline = toga.Label("", font_size=22, font_weight="bold")
+        self.legal = toga.Label("", font_weight="bold")
+        self.details = toga.Label("")
+        self.roadside_on = toga.Switch("Roadside check, if stopped now", value=app.data["roadside_check"],
+                                       on_change=self.roadside_changed)
+        self.stop_headline = toga.Label("", font_weight="bold")
+        self.stop_details = toga.Label("")
+        self.chart = toga.Canvas(height=220, flex=1, on_resize=self.resized)
+        self.size = (0, 0)
+        self.plotted = None  # (series, now, legal time) last drawn, to redraw on a resize
+        self.disclaimer = toga.Label("", color=GREY)
+        self.log_box = toga.Box(direction="column", gap=10)
+        self.clear_button = toga.Button("Clear all", on_press=self.clear_all)
+        self.logged = None  # the log the rows were built from, to rebuild them only when it changes
+        body = toga.Box(direction="column", margin=12, gap=6, children=[
+            self.headline, self.legal, self.details, self.roadside_on, self.stop_headline,
+            self.stop_details, self.chart, self.disclaimer,
+            toga.Button("Add a drink", on_press=lambda w: app.picker.open(), margin_top=8),
+            toga.Label("Last 24 hours", font_weight="bold", margin_top=8), self.log_box, self.clear_button,
+        ])
+        self.root = toga.ScrollContainer(content=body, horizontal=False)
+
+    def refresh(self):
+        app, data = self.app, self.app.data
+        now = bac.now_local()
+        data["log"] = log = logbook.recent(data["log"], now)
+        s = logbook.summarise(data["profile"], log, now)
+        self.headline.text = s.headline
+        paint(self.headline, s.colour)
+        self.legal.text = app.wrap(s.legal_text, BOLD)
+        paint(self.legal, s.legal_colour)
+        show(self.legal, bool(s.legal_text))
+        self.details.text = app.wrap(s.details)
+        self.disclaimer.text = app.wrap(DISCLAIMER)
+        self.show_roadside(s.roadside_bac)
+        self.plotted = (s.series[0], now, s.legal_time) if s.series else None
+        show(self.chart, self.plotted is not None)
+        self.draw()
+        if json.dumps(log) != self.logged:
+            self.logged = json.dumps(log)
+            self.show_log(log)
+
+    def show_roadside(self, bac_percent):
+        on = bac_percent is not None and self.app.data["roadside_check"]
+        show(self.stop_headline, on)
+        show(self.stop_details, on)
+        if on:
+            stop = roadside.check(bac_percent, self.app.data["profile"].get("age"))
+            self.stop_headline.text = self.app.wrap(stop.headline, BOLD)
+            paint(self.stop_headline, LEVEL[stop.level])
+            self.stop_details.text = self.app.wrap("\n".join(stop.details + [ROADSIDE_NOTE]))
+
+    def roadside_changed(self, switch, **kw):
+        if switch.value != self.app.data["roadside_check"]:
+            self.app.data["roadside_check"] = switch.value
+            self.app.save()
+
+    def show_log(self, log):
+        self.log_box.clear()
+        if not log:
+            self.log_box.add(toga.Label("No drinks yet.", color=GREY))
+        for entry in reversed(log):  # newest first
+            when = f"{bac.fmt(logbook.entry_time(entry))} · {logbook.entry_grams(entry):.0f} g alcohol"
+            if entry["count"] > 1:
+                when += f" · {entry['count']} drinks"
+            self.log_box.add(toga.Box(direction="column", children=[
+                toga.Label(self.app.wrap(logbook.describe(entry))),
+                toga.Label(when, color=GREY),
+                toga.Box(direction="row", gap=8, children=[
+                    toga.Button("Without a meal" if entry.get("food") else "With a meal",
+                                on_press=lambda w, e=entry: self.toggle_meal(e)),
+                    toga.Button("Remove", on_press=lambda w, e=entry: self.remove(e)),
+                ]),
+            ]))
+        show(self.clear_button, bool(log))
+
+    def toggle_meal(self, entry):
+        entry["food"] = not entry.get("food")
+        self.app.save()
+
+    def remove(self, entry):
+        self.app.data["log"] = [e for e in self.app.data["log"] if e is not entry]
+        self.app.save()
+
+    async def clear_all(self, button, **kw):
+        if await self.app.main_window.dialog(toga.ConfirmDialog("Clear all", "Remove every logged drink?")):
+            self.app.data["log"] = []
+            self.app.save()
+
+    def resized(self, canvas, width, height, **kw):
+        # Only redraw: changing labels here would lay the page out again and resize the chart.
+        self.size = (width, height)
+        self.draw()
+
+    def draw(self):
+        """The estimate over time, with the 0.05% and 0.08% limits, now and legal to drive."""
+        c = self.chart
+        c.root_state.drawing_actions.clear()  # Toga 0.6 has no public way to wipe a canvas
+        c.redraw()
+        w, h = self.size
+        if not self.plotted or w < 100 or h < 80:
+            return
+        series, now, legal = self.plotted
+        left, right, top, bottom = 34, w - 8, 10, h - 20
+        t0, t1 = series[0][0], max(series[-1][0], now)
+        span = (t1 - t0).total_seconds() or 1
+        ymax = max(0.1, max(b for _, b in series) * 1.15)
+        font = toga.Font(toga.constants.SYSTEM, 9)
+
+        def x(t):
+            return left + (t - t0).total_seconds() / span * (right - left)
+
+        def y(b):
+            return bottom - b / ymax * (bottom - top)
+
+        def line(x0, y0, x1, y1, colour, dash=None, width=1):
+            c.begin_path()
+            c.move_to(x0, y0)
+            c.line_to(x1, y1)
+            c.stroke(color=colour, line_dash=dash, line_width=width)
+
+        def text(s, tx, ty, colour, baseline=Baseline.MIDDLE):
+            c.fill_style = colour
+            c.fill_text(s, tx, ty, font=font, baseline=baseline)
+
+        line(left, bottom, right, bottom, GREY)
+        line(left, top, left, bottom, GREY)
+        text("0", 2, bottom, GREY)
+        for th, colour in ((0.08, logbook.RED), (0.05, logbook.ORANGE)):
+            if th < ymax:
+                line(left, y(th), right, y(th), SHADES[colour], dash=[4, 3])
+                text(f"{th:.2f}", 2, y(th), SHADES[colour])
+        step = bac.MINUTE * 60 * (1 if span <= 12 * 3600 else 2)
+        tick = t0.replace(minute=0, second=0, microsecond=0) + bac.MINUTE * 60
+        while tick < t1:
+            line(x(tick), bottom, x(tick), bottom + 4, GREY)
+            text(tick.astimezone().strftime("%H:%M"), x(tick) - 14, bottom + 6, GREY, Baseline.TOP)
+            tick += step
+        c.begin_path()
+        c.move_to(x(series[0][0]), y(series[0][1]))
+        for t, b in series[::5] + [series[-1]]:
+            c.line_to(x(t), y(b))
+        c.stroke(color=BLUE, line_width=2)
+        if legal and t0 <= legal <= t1:
+            line(x(legal), top, x(legal), bottom, SHADES[logbook.GREEN], dash=[2, 2])
+            text("legal to drive", x(legal) + 3, top + 12, SHADES[logbook.GREEN], Baseline.TOP)
+        if t0 <= now <= t1:
+            line(x(now), top, x(now), bottom, GREY, dash=[2, 2])
+            text("now", x(now) + 3, top, GREY, Baseline.TOP)
+
+
+class Profile:
+    """The Profile tab: sex, age, weight and height, which the estimate needs."""
+
+    def __init__(self, app):
+        self.app = app
+        p = app.data["profile"]
+        self.sex = toga.Selection(items=list(bac.WIDMARK_R), value=p.get("sex", "male"))
+        self.age = toga.NumberInput(step=1, value=p.get("age"))
+        self.weight = toga.NumberInput(step=0.1, value=p.get("weight"))
+        self.height = toga.NumberInput(step=1, value=p.get("height"))
+        self.r_label = toga.Label("", color=GREY)
+        self.root = toga.ScrollContainer(horizontal=False, content=toga.Box(direction="column", margin=12, gap=6, children=[
+            toga.Label("Sex"), self.sex, toga.Label("Age (optional)"), self.age,
+            toga.Label("Weight (kg)"), self.weight, toga.Label("Height in cm (optional)"), self.height,
+            toga.Button("Save profile", on_press=self.save, margin_top=8), self.r_label,
+        ]))
+
+    def refresh(self):
+        p = self.app.data["profile"]
+        if p.get("weight"):
+            r, how = logbook.body_water(p)
+            self.r_label.text = self.app.wrap(f"Body water factor r = {r:.2f} ({how})")
+        else:
+            self.r_label.text = self.app.wrap("Fill in at least sex and weight, then save.")
+
+    async def save(self, button, **kw):
+        def text(field):
+            return "" if field.value is None else str(field.value)
+        try:
+            profile = logbook.check_profile(self.sex.value, text(self.age), text(self.weight), text(self.height))
+        except ValueError as e:
+            await self.app.tell("Profile", str(e), error=True)
+            return
+        self.app.data["profile"] = profile
+        self.app.save()
+        self.app.tabs.current_tab = "Tonight"
+
+
+class Picker:
+    """Add a drink, step 1: find it in the list, or type a custom one like 500ml 6%."""
+
+    def __init__(self, app):
+        self.app = app
+        self.search = toga.TextInput(placeholder="Search, or a custom drink like 500ml 6%", on_change=self.filter)
+        self.kind = toga.Selection(items=list(logbook.TYPES), on_change=self.filter)
+        self.hint = toga.Label("", color=GREY)
+        self.custom = toga.Button("", on_press=lambda w: app.serve.open(None, self.search.value))
+        self.drinks = toga.DetailedList(primary_action=None, secondary_action=None, on_select=self.picked, flex=1)
+        self.root = toga.Box(direction="column", margin=12, gap=6, children=[
+            toga.Box(direction="row", gap=8, children=[
+                toga.Button("Back", on_press=lambda w: app.go(None)),
+                toga.Label("Add a drink", font_size=16, font_weight="bold")]),
+            self.search, self.kind, self.hint, self.custom, self.drinks,
+        ])
+
+    def open(self):
+        self.search.value = ""
+        self.filter()
+        self.app.go(self)
+
+    def filter(self, *args, **kw):
+        favourites = set(self.app.data["favourites"])
+        search = self.search.value.strip()
+        matches = logbook.matching_drinks(self.app.catalogue, search, logbook.TYPES[self.kind.value], favourites)
+        # A list row is one line high on Android, so a title that wrapped would overlap the next row.
+        fits = self.app.fits(LIST_TITLE, LIST_INDENT)
+        self.drinks.data = [{"title": textwrap.shorten(("★ " if d["name"] in favourites else "") + d["name"], fits,
+                                                       placeholder="…"),
+                             "subtitle": ("no ABV yet" if d["abv"] is None else f"{d['abv']:g}%") + f" · {d['type']}",
+                             "drink": d} for d in matches[:MAX_LISTED]]
+        custom = logbook.CUSTOM_RE.fullmatch(search)
+        show(self.custom, bool(custom))
+        if custom:
+            self.custom.text = f"Log a custom drink: {custom[1]} ml at {custom[2]}%"
+        if len(matches) > MAX_LISTED:
+            self.hint.text = f"{len(matches)} drinks: showing the first {MAX_LISTED}. Type to narrow it down."
+        elif search and not matches and not custom:
+            self.hint.text = self.app.wrap("Not listed? Type it as size and ABV, like 330ml 5%.")
+        else:
+            self.hint.text = "Favourites first. Tap a drink."
+
+    async def picked(self, widget, **kw):
+        row = widget.selection
+        if row is None:
+            return
+        if row.drink["abv"] is None:
+            await self.app.tell("Add a drink", NO_ABV.format(name=row.drink["name"]))
+            return
+        self.app.serve.open(row.drink, "")
+
+
+class Serve:
+    """Add a drink, step 2: how it was served, how many, when, and with a meal or not."""
+
+    def __init__(self, app):
+        self.app = app
+        self.drink, self.search = None, ""
+        self.title = toga.Label("", font_size=16, font_weight="bold")
+        self.favourite = toga.Button("", on_press=self.toggle_favourite)
+        # A listed beer, wine...: one of its units or any other amount, in ml.
+        self.unit = toga.Selection(on_change=self.unit_changed)
+        self.other_ml = toga.TextInput(placeholder="ml")
+        self.default_serve = toga.Button("", on_press=self.toggle_default_serve)
+        self.units_box = toga.Box(direction="column", gap=6, children=[
+            toga.Label("Serve"), self.unit, self.other_ml, self.default_serve])
+        # A spirit: the ml poured, with the mixer alongside (only the spirit counts).
+        self.quick = toga.Box(direction="row", gap=6)
+        self.spirit_ml = toga.TextInput(on_change=self.pour_changed)
+        self.mixer_ml = toga.TextInput(placeholder="0", on_change=self.pour_changed)
+        self.default_pour = toga.Button("", on_press=self.toggle_default_pour)
+        self.pour_box = toga.Box(direction="column", gap=6, children=[
+            toga.Label("Spirit (ml)"), self.quick, self.spirit_ml, toga.Label("Mixer (ml)"), self.mixer_ml,
+            self.default_pour])
+        # Qty above 1 spreads the drinks evenly from When over Over.
+        self.qty = toga.NumberInput(min=1, max=logbook.MAX_QTY, value=1, step=1, on_change=self.qty_changed)
+        self.over = toga.TextInput(on_change=self.over_typed)
+        self.over_label = toga.Label("Over (how long they took, e.g. 1h30m)")
+        self.when = toga.TextInput(value="now")
+        self.food = toga.Switch("With a meal (slower absorption)")
+        self.root = toga.ScrollContainer(horizontal=False, content=toga.Box(direction="column", margin=12, gap=6, children=[
+            toga.Button("Back", on_press=lambda w: app.picker.open()), self.title, self.favourite,
+            self.units_box, self.pour_box, toga.Label("Qty"), self.qty, self.over_label, self.over,
+            toga.Label("When (the first one): now, 9pm, ~21:30, 1h30m ago"), self.when, self.food,
+            toga.Button("Add drink", on_press=self.add, margin_top=8),
+        ]))
+
+    def open(self, drink, search):
+        """Show the form for a listed drink, or for the custom drink typed in search (drink None)."""
+        self.drink, self.search = drink, search
+        d, data = drink, self.app.data
+        self.title.text = self.app.wrap(f"{d['name']} ({d['abv']:g}%)" if d else f"Custom drink: {search.strip()}",
+                                        TITLE)
+        show(self.favourite, d is not None)
+        show(self.units_box, bool(d and not d["pour"]))
+        show(self.pour_box, bool(d and d["pour"]))
+        if d and d["pour"]:
+            self.quick.clear()
+            for u in d["units"]:
+                self.quick.add(toga.Button(f"{u['label']} {u['ml']:g}",
+                                           on_press=lambda w, ml=u["ml"]: setattr(self.spirit_ml, "value", f"{ml:g}")))
+            pour = data["default_pour"]
+            self.spirit_ml.value = f"{pour['ml']:g}" if pour else f"{d['units'][0]['ml']:g}"
+            self.mixer_ml.value = f"{pour['mixer']:g}" if pour and pour["mixer"] else ""
+        elif d:
+            first = logbook.first_serve(d, data["default_serves"])
+            self.unit.items = [logbook.unit_text(u) for u in d["units"]] + [logbook.OTHER]
+            self.unit.value = logbook.unit_text(first) if first else logbook.OTHER
+            self.other_ml.value = ""
+        self._over_typed = False
+        self.qty.value = 1
+        self.qty_changed()
+        self.when.value = "now"
+        self.food.value = False
+        self.show_buttons()
+        self.app.go(self)
+
+    def picked_unit(self):
+        """The index of the drink's unit picked in Serve, or OTHER."""
+        labels = [logbook.unit_text(u) for u in self.drink["units"]]
+        return labels.index(self.unit.value) if self.unit.value in labels else logbook.OTHER
+
+    def show_buttons(self):
+        d, data = self.drink, self.app.data
+        if d is None:
+            return
+        self.favourite.text = "★ Unpin favourite" if d["name"] in data["favourites"] else "☆ Pin as favourite"
+        if d["pour"]:
+            pour = self.typed_pour()
+            self.default_pour.enabled = pour is not None
+            self.default_pour.text = ("★ Default pour (tap to unset)" if pour and pour == data["default_pour"]
+                                      else "☆ Make this my default pour")
+        else:
+            i = self.picked_unit()
+            show(self.other_ml, i == logbook.OTHER)
+            show(self.default_serve, d["type"] in logbook.DEFAULT_SERVE_TYPES)
+            self.default_serve.enabled = i != logbook.OTHER
+            is_default = i != logbook.OTHER and data["default_serves"].get(d["type"]) == d["units"][i]["ml"]
+            self.default_serve.text = (f"★ Default {d['type']} serve (tap to unset)" if is_default
+                                       else f"☆ Make this my default {d['type']} serve")
+
+    def unit_changed(self, *args, **kw):
+        if self.drink and not self.drink["pour"]:
+            self.show_buttons()
+
+    def pour_changed(self, *args, **kw):
+        if self.drink and self.drink["pour"]:
+            self.show_buttons()
+
+    def typed_pour(self):
+        try:
+            return {"ml": logbook.amount(self.spirit_ml.value, "Spirit", 500),
+                    "mixer": logbook.amount(self.mixer_ml.value or "0", "Mixer", 2000, least=0)}
+        except ValueError:
+            return None
+
+    def toggle_favourite(self, button, **kw):
+        favourites = self.app.data["favourites"]
+        name = self.drink["name"]
+        if name in favourites:
+            favourites.remove(name)
+        else:
+            favourites.append(name)
+        logbook.save_state(self.app.data, self.app.state_path)
+        self.show_buttons()
+
+    def toggle_default_serve(self, button, **kw):
+        d, defaults = self.drink, self.app.data["default_serves"]
+        ml = d["units"][self.picked_unit()]["ml"]
+        if defaults.get(d["type"]) == ml:
+            del defaults[d["type"]]
+        else:
+            defaults[d["type"]] = ml
+        logbook.save_state(self.app.data, self.app.state_path)
+        self.show_buttons()
+
+    def toggle_default_pour(self, button, **kw):
+        pour = self.typed_pour()
+        self.app.data["default_pour"] = None if pour == self.app.data["default_pour"] else pour
+        logbook.save_state(self.app.data, self.app.state_path)
+        self.show_buttons()
+
+    def qty_changed(self, *args, **kw):
+        """Over only applies to a qty above 1; suggest one drink per half hour until it's typed in."""
+        count = int(self.qty.value or 1)
+        show(self.over, count > 1)
+        show(self.over_label, count > 1)
+        if not self._over_typed:
+            self._setting_over = True
+            self.over.value = logbook.suggested_over(count)
+            self._setting_over = False
+
+    def over_typed(self, *args, **kw):
+        if not getattr(self, "_setting_over", False):
+            self._over_typed = True
+
+    async def add(self, button, **kw):
+        d = self.drink
+        if d and d["pour"]:
+            serve = {"spirit_ml": self.spirit_ml.value, "mixer_ml": self.mixer_ml.value}
+        elif d and self.picked_unit() == logbook.OTHER:
+            serve = {"unit": logbook.OTHER, "other_ml": self.other_ml.value}
+        else:
+            serve = {"unit": self.picked_unit()} if d else {}
+        qty = "" if self.qty.value is None else str(int(self.qty.value))
+        try:
+            entry = logbook.make_entry(d, serve, self.search, qty, self.over.value, self.when.value,
+                                       self.food.value, bac.now_local())
+        except logbook.NoAbv:
+            await self.app.tell("Add a drink", NO_ABV.format(name=d["name"]))
+            return
+        except ValueError as e:
+            await self.app.tell("Add a drink", str(e), error=True)
+            return
+        self.app.data["log"].append(entry)
+        self.app.data["log"].sort(key=logbook.entry_time)
+        self.app.save()
+        self.app.go(None)
+        self.app.tabs.current_tab = "Tonight"
+
+
+def main():
+    return Widmark()

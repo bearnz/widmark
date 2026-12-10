@@ -92,6 +92,37 @@ The constants (r factors, elimination rates, absorption times, preset sizes)
 are typical values that haven't been checked against a source. It's an
 estimate only: never use it to decide whether you're fit to drive.
 
+## Android app
+
+`mobile/widmark_mobile/` is a Toga phone app covering the Current session tab:
+profile, drink picker, log (meal toggle, remove, clear), the estimate and chart,
+legal to drive and the roadside check. Plan a session, the chart slider and
+Edit selected are desktop-only so far. Both apps get the estimate, its wording
+and the form checks from `logbook.py`, which must never import a GUI toolkit.
+Keep logic there rather than in app.py or the Toga UI, so the two can't drift.
+
+`android.bat` runs Briefcase 0.4.8 through `uvx` on Python 3.12: Android gets
+the Python Briefcase runs on, and the repo's 3.15 pin has no Android build.
+`android run -d DEVICE` installs on a USB phone (Josh's is `RFCX20907PD`),
+`android apk` builds only, `android dev` opens it in a window here, and
+`android test` runs tests/test_mobile.py on Toga's dummy backend (plain
+`uv run python -m unittest` skips them, as it has no Toga).
+
+- Briefcase's tools live in `%DEV_ROOT%\.briefcase` (`BRIEFCASE_HOME`), not
+  its default `%LOCALAPPDATA%` cache. Claude's shells see a private copy of
+  `%LOCALAPPDATA%`, so tools put there can't be reached from Josh's terminal.
+- Google's SDK licence prompts are Josh's to accept, in his own terminal.
+- Builds are signed with this PC's `~/.android/debug.keystore`. Build and
+  install from the desktop only: an update signed with another key won't
+  install, and uninstalling wipes the phone's saved drinks.
+- The phone's drink list is read-only, the `drinks.json` it was built with.
+  List edits stay on the desktop (Set ABV, Add to list, Publish).
+- Toga 0.6 on Android: labels don't wrap, so the UI wraps its own text
+  (`Widmark.wrap`). `Canvas.clear()` removes child widgets, not the drawing,
+  so the chart clears `root_state.drawing_actions`. A canvas resize handler
+  must only redraw, never change labels, or the layout loops forever.
+  DetailedList needs the swiperefreshlayout Gradle dependency.
+
 ## Drink list PRs
 
 Changes to the drink list (ABVs, new drinks, any edit to data/abv_sources.csv)
@@ -120,6 +151,8 @@ Tests live in `tests/`. From the repo root:
 ```
 uv run python -m unittest
 ```
+
+The phone app's tests need Toga: `android test`.
 
 ## Notes
 
