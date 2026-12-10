@@ -338,7 +338,45 @@ class MobileTest(unittest.TestCase):
         app.picker.open()
         self.assertEqual(app.picker.drinks.data[0].title, "★ Test Gin")
         self.assertEqual(len(app.picker.drinks.data), mobile.MAX_LISTED)
-        self.assertIn("Type to narrow it down", app.picker.hint.text)
+        self.assertIn("Type to narrow it down. Press and hold a drink to pin it", flat(app.picker.hint.text))
+
+    def test_pinning_from_the_list_moves_a_drink_to_the_top_and_back(self):
+        app = self.start({"profile": PROFILE})
+        app.picker.open()
+        self.assertEqual(app.picker.drinks.data[0].title, "Test Lager")
+        app.picker.pin(CATALOGUE[1])
+        self.assertEqual(self.saved()["favourites"], ["Test Gin"])
+        self.assertEqual(app.picker.drinks.data[0].title, "★ Test Gin")
+        app.serve.open(CATALOGUE[1], "")
+        self.assertIn("Unpin", app.serve.favourite.text)  # the serve form agrees
+        app.serve.back(None)
+        app.picker.pin(CATALOGUE[1])
+        self.assertEqual(self.saved()["favourites"], [])
+        self.assertEqual(app.picker.drinks.data[0].title, "Test Lager")
+
+    def test_back_goes_to_the_page_before_and_leaves_the_app_only_from_tonight(self):
+        app = self.start({"profile": PROFILE})
+        app.leave = mock.Mock()
+
+        def showing():
+            return app.main_window.content
+
+        app.picker.open()
+        app.serve.open(CATALOGUE[0], "")
+        app.back()
+        self.assertIs(showing(), app.picker.root)  # serve form -> drink list
+        app.back()
+        self.assertIs(showing(), app.tabs)  # drink list -> Tonight
+        self.add("Test Lager", unit="pint (568 ml)", when="30 min ago")
+        app.tonight.edit(app.data["log"][0])
+        app.back()
+        self.assertIs(showing(), app.tabs)  # editing a logged drink -> Tonight
+        app.tabs.current_tab = "Profile"
+        app.back()
+        self.assertEqual(app.tabs.current_tab.text, "Tonight")  # Profile -> Tonight
+        app.leave.assert_not_called()
+        app.back()
+        app.leave.assert_called_once()  # Tonight -> the home screen
 
     def test_unreadable_saved_data_is_moved_aside_and_reported(self):
         state = Path(tempfile.mkdtemp()) / "state.json"

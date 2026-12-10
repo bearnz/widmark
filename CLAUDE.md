@@ -111,7 +111,10 @@ estimate only: never use it to decide whether you're fit to drive.
 profile, drink picker, log (edit, meal toggle, remove, clear), the estimate and
 chart and its slider, legal to drive and the roadside check. Plan a session is
 desktop-only so far. Edit opens a drink in the serve form; one no longer in
-the list keeps its name and serve (the desktop edits it as a custom drink). Both apps get the estimate, its wording
+the list keeps its name and serve (the desktop edits it as a custom drink). Pressing and
+holding a drink in the list pins or unpins it as a favourite (the serve form has the same button).
+Back goes to the page before (serve form, drink list, Profile tab -> Tonight); only on Tonight
+does it leave the app. Both apps get the estimate, its wording
 and the form checks from `logbook.py`, which must never import a GUI toolkit.
 Keep logic there rather than in the desktop app.py or the Toga UI, so the two can't drift.
 
@@ -135,7 +138,15 @@ the Python Briefcase runs on, and the repo's 3.15 pin has no Android build.
   (`Widmark.wrap`). `Canvas.clear()` removes child widgets, not the drawing,
   so the chart clears `root_state.drawing_actions`. A canvas resize handler
   must only redraw, never change labels, or the layout loops forever.
-  DetailedList needs the swiperefreshlayout Gradle dependency.
+  DetailedList needs the swiperefreshlayout Gradle dependency. Its own long press selects the
+  row (firing on_select) before offering actions, so the picker sets its own listener on each
+  row (`on_long_press`) after every data change.
+- Toga 0.6 registers an Android back callback but leaves it off, and Back then closes the
+  activity. Reopened, Python starts the app again in the same process and the refresh loop in
+  `on_running` dies ("attached to a different loop"). So `handle_back` keeps the callback on
+  and routes it to `Widmark.back`, which on Tonight moves the app to the background
+  (`moveTaskToBack`) instead. Toga's tab bar also fires `on_select` before it marks the new tab
+  current.
 - A ScrollContainer always holds a HorizontalScrollView, even with
   `horizontal=False`, and it steals a slider's sideways drags (taps still
   work); `keep_drags` fixes that. Setting `Slider.value` in code fires

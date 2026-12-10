@@ -79,6 +79,39 @@ def no_inset_padding(tabs):
     tabs._impl.native_navigationview.setOnApplyWindowInsetsListener(tabs.no_inset_padding)
 
 
+def handle_back(app):
+    """Send Android's Back button to app.back. Toga registers a back callback but leaves it off,
+    and then Back closes the app: on reopening, Python starts it again in the same process and
+    its refresh loop breaks (its Future belongs to the old event loop)."""
+    if toga.platform.current_platform == "android":
+        app._impl.android_handleOnBackPressed = app.back
+        app._impl.back_callback.setEnabled(True)
+
+
+def on_long_press(detailed_list, handler):
+    """Call handler(row) when a row of detailed_list is pressed and held, on Android. It replaces
+    Toga's own long press, which selects the row (opening the drink, here) before it offers the
+    list's actions. The rows are made anew whenever the data changes, so call it after each change."""
+    if toga.platform.current_platform != "android":
+        return
+    from android.view import HapticFeedbackConstants, View
+    from java import dynamic_proxy
+
+    class Hold(dynamic_proxy(View.OnLongClickListener)):
+        def __init__(self, row):
+            super().__init__()
+            self.row = row
+
+        def onLongClick(self, view):
+            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            handler(self.row)
+            return True  # handled: no tap follows
+
+    rows = detailed_list._impl._linear_layout
+    for i, row in enumerate(detailed_list.data):
+        rows.getChildAt(i).setOnLongClickListener(Hold(row))
+
+
 def unlisted(entry):
     """A stand-in drink for a logged entry whose drink isn't in the list (renamed, or logged
     from another list), so editing it keeps its name, ABV and how it was served."""
@@ -109,6 +142,8 @@ class Widmark(toga.App):
         self.serve = Serve(self)
         self.tabs = toga.OptionContainer(content=[("Tonight", self.tonight.root), ("Profile", self.profile.root)])
         no_inset_padding(self.tabs)
+        self.page = None  # the page shown in place of the tabs
+        handle_back(self)
         self.main_window.content = self.tabs
         self.main_window.on_gain_focus = lambda window, **kw: self.refresh()  # back from another app
         self.main_window.on_resize = lambda window, **kw: self.loop.call_soon(self.rewrap)
@@ -154,7 +189,35 @@ class Widmark(toga.App):
 
     def go(self, page):
         """Show a page in place of the tabs (None for the tabs again)."""
+        self.page = page
         self.main_window.content = page.root if page else self.tabs
+
+    def back(self):
+        """Android's Back button: back to the page before, Profile back to Tonight, and from
+        Tonight to the home screen."""
+        if self.page is self.serve:
+            self.serve.back(None)
+        elif self.page is not None:
+            self.go(None)
+        elif self.tabs.current_tab.text != "Tonight":
+            self.tabs.current_tab = "Tonight"
+        else:
+            self.leave()
+
+    def leave(self):
+        """Go to the home screen, leaving the app running as it is, as Android 12 on does for
+        an app's first screen."""
+        if toga.platform.current_platform == "android":
+            self._impl.native.moveTaskToBack(True)
+
+    def toggle_favourite(self, name):
+        """Pin a drink to the top of the list, or unpin it."""
+        favourites = self.data["favourites"]
+        if name in favourites:
+            favourites.remove(name)
+        else:
+            favourites.append(name)
+        logbook.save_state(self.data, self.state_path)
 
     async def tell(self, title, text, error=False):
         dialog = toga.ErrorDialog if error else toga.InfoDialog
@@ -459,16 +522,27 @@ class Picker:
                                                        placeholder="…"),
                              "subtitle": ("no ABV yet" if d["abv"] is None else f"{d['abv']:g}%") + f" · {d['type']}",
                              "drink": d} for d in matches[:MAX_LISTED]]
+        on_long_press(self.drinks, lambda row: self.app.loop.call_soon(self.pin, row.drink))
         custom = logbook.CUSTOM_RE.fullmatch(search)
         show(self.custom, bool(custom))
         if custom:
             self.custom.text = f"Log a custom drink: {custom[1]} ml at {custom[2]}%"
         if len(matches) > MAX_LISTED:
-            self.hint.text = f"{len(matches)} drinks: showing the first {MAX_LISTED}. Type to narrow it down."
+            hint = f"{len(matches)} drinks: showing the first {MAX_LISTED}. Type to narrow it down."
         elif search and not matches and not custom:
-            self.hint.text = self.app.wrap("Not listed? Type it as size and ABV, like 330ml 5%.")
+            hint = "Not listed? Type it as size and ABV, like 330ml 5%."
         else:
-            self.hint.text = "Favourites first. Tap a drink."
+            hint = "Favourites (★) first. Tap a drink to add it."
+        if matches:
+            hint += " Press and hold a drink to pin it to the top, or unpin it."
+        self.hint.text = self.app.wrap(hint)
+
+    def pin(self, drink):
+        """Pin a drink to the top of the list, or unpin it, and show the top of the list."""
+        self.app.toggle_favourite(drink["name"])
+        self.filter()
+        if self.drinks.data:
+            self.drinks.scroll_to_top()
 
     async def picked(self, widget, **kw):
         row = widget.selection
@@ -623,13 +697,7 @@ class Serve:
             return None
 
     def toggle_favourite(self, button, **kw):
-        favourites = self.app.data["favourites"]
-        name = self.drink["name"]
-        if name in favourites:
-            favourites.remove(name)
-        else:
-            favourites.append(name)
-        logbook.save_state(self.app.data, self.app.state_path)
+        self.app.toggle_favourite(self.drink["name"])
         self.show_buttons()
 
     def toggle_default_serve(self, button, **kw):
