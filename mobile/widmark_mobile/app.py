@@ -19,12 +19,14 @@ import roadside
 # Mid-tones, so text and the chart read on Android's light and dark themes alike.
 SHADES = {logbook.GREEN: "#43a047", logbook.ORANGE: "#fb8c00", logbook.RED: "#e53935"}
 LEVEL = {"clear": logbook.GREEN, "infringement": logbook.ORANGE, "court": logbook.RED}
-GREY, BLUE = "#8a8a8a", "#42a5f5"
+GREY, BLUE, PROBE = "#8a8a8a", "#42a5f5", "#ab47bc"  # PROBE: the time picked on the chart's slider
 CHAR_PX = 6.4  # about how wide a character of label text is, for wrapping long lines (6.0 on the phone)
 BOLD, TITLE = 1.15, 1.8  # how much wider bold and title (16) characters are
 LIST_TITLE, LIST_INDENT = 1.6, 90  # a drink list title's characters, and the room the list keeps left of it
 MAX_LISTED = 60  # drinks listed at once: building a long list is slow on a phone
 TICK_SECONDS = 30
+CHART_LEFT, CHART_RIGHT = 34, 22  # the chart's room either side of its time axis
+SLIDER_INSET = 22  # how far in from its sides a Material slider's thumb travels (measured on the phone)
 ROADSIDE_NOTE = "NZ law as of October 2026, for a first offence. Not legal advice."
 DISCLAIMER = "Estimate only. Individual BAC varies widely; don't drive on these numbers."
 NO_ABV = ("{name} has no ABV yet. Set it in the desktop app (Set ABV), or log it here as a "
@@ -41,6 +43,25 @@ def paint(label, colour):
 
 def show(widget, visible):
     widget.style.display = "pack" if visible else "none"
+
+
+def keep_drags(widget):
+    """Let widget keep a drag that starts on it, on Android. Toga's ScrollContainer always has a
+    HorizontalScrollView inside, even when it can't scroll sideways, and it takes a sideways drag
+    from a slider before the slider asks it not to; so ask on touch down instead."""
+    if toga.platform.current_platform != "android":
+        return
+    from android.view import MotionEvent, View
+    from java import dynamic_proxy
+
+    class Keep(dynamic_proxy(View.OnTouchListener)):
+        def onTouch(self, view, event):
+            if event.getActionMasked() == MotionEvent.ACTION_DOWN:
+                view.getParent().requestDisallowInterceptTouchEvent(True)
+            return False  # the widget still handles the touch itself
+
+    widget.keep_drags = Keep()  # held here too, so Python doesn't collect it
+    widget._impl.native.setOnTouchListener(widget.keep_drags)
 
 
 def unlisted(entry):
@@ -139,13 +160,27 @@ class Tonight:
         self.chart = toga.Canvas(height=220, flex=1, on_resize=self.resized)
         self.size = (0, 0)
         self.plotted = None  # (series, now, legal time) last drawn, to redraw on a resize
+        # A slider along the chart's time axis reads off the estimate at any time on it.
+        self.probe = None  # the time picked on the slider; None follows now
+        self.marked = None  # the time marked on the chart
+        self.placing = False  # moving the slider ourselves, which isn't a pick
+        # Its thumb stops SLIDER_INSET in from each side, so these line it up with the time axis.
+        self.slider = toga.Slider(min=0, max=1, on_change=self.slid,
+                                  margin_left=CHART_LEFT - SLIDER_INSET, margin_right=CHART_RIGHT - SLIDER_INSET)
+        keep_drags(self.slider)
+        self.probe_label = toga.Label("", font_weight="bold")
+        self.probe_reset = toga.Button("Back to now", on_press=self.reset_probe)
+        self.probe_stop_headline = toga.Label("", font_weight="bold")
+        self.probe_stop_details = toga.Label("")
+        self.probe_box = toga.Box(direction="column", gap=6, children=[
+            self.slider, self.probe_label, self.probe_reset, self.probe_stop_headline, self.probe_stop_details])
         self.disclaimer = toga.Label("", color=GREY)
         self.log_box = toga.Box(direction="column", gap=10)
         self.clear_button = toga.Button("Clear all", on_press=self.clear_all)
         self.logged = None  # the log and width the rows were built for, to rebuild them only when one changes
         body = toga.Box(direction="column", margin=12, gap=6, children=[
             self.headline, self.legal, self.details, self.roadside_on, self.stop_headline,
-            self.stop_details, self.chart, self.disclaimer,
+            self.stop_details, self.chart, self.probe_box, self.disclaimer,
             toga.Button("Add a drink", on_press=lambda w: app.picker.open(), margin_top=8),
             toga.Label("Last 24 hours", font_weight="bold", margin_top=8), self.log_box, self.clear_button,
         ])
@@ -163,24 +198,67 @@ class Tonight:
         show(self.legal, bool(s.legal_text))
         self.details.text = app.wrap(s.details)
         self.disclaimer.text = app.wrap(DISCLAIMER)
-        self.show_roadside(s.roadside_bac)
+        self.show_roadside(self.stop_headline, self.stop_details, s.roadside_bac, note=[ROADSIDE_NOTE])
         self.plotted = (s.series[0], now, s.legal_time) if s.series else None
         show(self.chart, self.plotted is not None)
-        self.draw()
+        show(self.probe_box, self.plotted is not None)
+        if s.series:
+            self.series, self.now = s.series, now
+            self.span = (s.series[0][0][0], max(s.series[0][-1][0], now))
+            if self.probe is not None and not self.span[0] <= self.probe <= self.span[1]:
+                self.probe = None  # the drinks changed and the picked time is off the chart
+            self.place_slider()
+        else:
+            self.probe = self.marked = None
+            self.draw()
         logged = (json.dumps(log), app.wrapped_at)
         if logged != self.logged:
             self.logged = logged
             self.show_log(log)
 
-    def show_roadside(self, bac_percent):
+    def show_roadside(self, headline, details, bac_percent, prefix="", note=()):
+        """Fill a roadside check's labels for bac_percent, or hide them when it's None or the
+        roadside check is off."""
         on = bac_percent is not None and self.app.data["roadside_check"]
-        show(self.stop_headline, on)
-        show(self.stop_details, on)
+        show(headline, on)
+        show(details, on)
         if on:
             stop = roadside.check(bac_percent, self.app.data["profile"].get("age"))
-            self.stop_headline.text = self.app.wrap(stop.headline, BOLD)
-            paint(self.stop_headline, LEVEL[stop.level])
-            self.stop_details.text = self.app.wrap("\n".join(stop.details + [ROADSIDE_NOTE]))
+            headline.text = self.app.wrap(prefix + stop.headline, BOLD)
+            paint(headline, LEVEL[stop.level])
+            details.text = self.app.wrap("\n".join(stop.details + list(note)))
+            show(details, bool(details.text))
+
+    def place_slider(self):
+        """Put the slider on the picked time, or on now, without counting it as a pick."""
+        t0, t1 = self.span
+        self.placing = True
+        self.slider.value = ((self.probe or self.now) - t0) / ((t1 - t0) or bac.MINUTE)  # clamped to 0-1
+        self.placing = False
+        self.show_probe()
+
+    def slid(self, slider, **kw):
+        if self.placing:
+            return
+        t0, t1 = self.span
+        self.probe = t0 + round(slider.value * ((t1 - t0) / bac.MINUTE)) * bac.MINUTE
+        self.show_probe()
+
+    def reset_probe(self, button, **kw):
+        self.probe = None
+        self.place_slider()
+
+    def show_probe(self):
+        """Mark the picked time (or now) on the chart and give the estimate then. The roadside
+        check above already covers now, so a picked time gets its own."""
+        t = self.marked = self.probe or self.now
+        b, text = logbook.at_time(self.series, t)
+        self.probe_label.text = self.app.wrap(text, BOLD)
+        paint(self.probe_label, logbook.bac_colour(b))
+        self.probe_reset.enabled = self.probe is not None
+        self.show_roadside(self.probe_stop_headline, self.probe_stop_details,
+                           b if self.probe is not None else None, prefix=f"Stopped at {bac.fmt(t)}: ")
+        self.draw()
 
     def roadside_changed(self, switch, **kw):
         if switch.value != self.app.data["roadside_check"]:
@@ -241,7 +319,7 @@ class Tonight:
         if not self.plotted or w < 100 or h < 80:
             return
         series, now, legal = self.plotted
-        left, right, top, bottom = 34, w - 8, 10, h - 20
+        left, right, top, bottom = CHART_LEFT, w - CHART_RIGHT, 10, h - 20
         t0, t1 = series[0][0], max(series[-1][0], now)
         span = (t1 - t0).total_seconds() or 1
         ymax = max(0.1, max(b for _, b in series) * 1.15)
@@ -287,6 +365,12 @@ class Tonight:
         if t0 <= now <= t1:
             line(x(now), top, x(now), bottom, GREY, dash=[2, 2])
             text("now", x(now) + 3, top, GREY, Baseline.TOP)
+        if self.marked and t0 <= self.marked <= t1:
+            t = self.marked
+            line(x(t), top, x(t), bottom, PROBE, width=2)
+            c.begin_path()
+            c.arc(x(t), y(bac.bac_at(series, t)), 4)
+            c.fill(color=PROBE)
 
 
 class Profile:

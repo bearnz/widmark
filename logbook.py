@@ -167,6 +167,15 @@ def bac_colour(b):
     return RED if b >= 0.08 else ORANGE if b >= 0.05 else ""
 
 
+def at_time(series, t):
+    """(BAC, text): the estimate at time t on the chart's slider, with the fast-slow range.
+    series is a Summary's (typical, slow, fast)."""
+    typical, slow, fast = series
+    b = bac.bac_at(typical, t)
+    return b, (f"At {bac.fmt(t)}: {b:.3f}%  (fast to slow elimination "
+               f"{bac.bac_at(fast, t):.3f}-{bac.bac_at(slow, t):.3f}%)")
+
+
 @dataclass
 class Summary:
     """The estimate for a session, worded the same way in every app.

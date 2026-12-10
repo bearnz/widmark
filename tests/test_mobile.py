@@ -26,6 +26,7 @@ else:
 
 import bac
 import logbook
+import roadside
 
 NOW = datetime(2026, 12, 5, 23, 0).astimezone()
 CATALOGUE = [
@@ -36,6 +37,11 @@ CATALOGUE = [
     {"name": "Mystery Ale", "type": "beer", "abv": None, "pour": False, "units": [{"label": "can", "ml": 330}]},
 ]
 PROFILE = {"sex": "male", "age": 35.0, "weight": 80.0, "height": 180.0}
+
+
+def flat(text):
+    """text with the app's wrapping undone."""
+    return " ".join(text.split())
 
 
 @unittest.skipIf(toga is None, "needs toga-core and toga-dummy (android test)")
@@ -281,6 +287,49 @@ class MobileTest(unittest.TestCase):
         self.assertFalse(self.saved()["roadside_check"])
         self.assertEqual(app.tonight.stop_headline.style.display, "none")
         self.assertFalse(self.start(self.saved()).tonight.roadside_on.value)
+
+    def test_the_chart_slider_follows_now_until_a_time_is_picked(self):
+        app = self.start({"profile": PROFILE})
+        t = app.tonight
+        self.assertEqual(t.probe_box.style.display, "none")  # no drinks, no chart
+        self.add("Test Lager", unit="pint (568 ml)", when="1h ago")
+        self.assertEqual(t.probe_box.style.display, "pack")
+        s = logbook.summarise(PROFILE, self.saved()["log"], NOW)
+        self.assertEqual(flat(t.probe_label.text), flat(logbook.at_time(s.series, NOW)[1]))
+        self.assertEqual(t.marked, NOW)
+        self.assertFalse(t.probe_reset.enabled)
+        self.assertEqual(t.probe_stop_headline.style.display, "none")  # the roadside check above covers now
+
+        t.slider.value = 0.25  # as if dragged
+        t0, t1 = t.span
+        picked = t0 + round(0.25 * ((t1 - t0) / bac.MINUTE)) * bac.MINUTE
+        self.assertEqual((t.probe, t.marked), (picked, picked))
+        b, text = logbook.at_time(s.series, picked)
+        self.assertEqual(flat(t.probe_label.text), flat(text))
+        self.assertTrue(t.probe_reset.enabled)
+        stop = roadside.check(b, PROFILE["age"])
+        self.assertEqual(flat(t.probe_stop_headline.text), flat(f"Stopped at {bac.fmt(picked)}: {stop.headline}"))
+        app.refresh()  # the clock ticking keeps the picked time
+        self.assertEqual(t.marked, picked)
+        t.roadside_on.value = False
+        self.assertEqual(t.probe_stop_headline.style.display, "none")
+        t.reset_probe(None)
+        self.assertEqual((t.probe, t.marked), (None, NOW))
+        self.assertFalse(t.probe_reset.enabled)
+
+    def test_a_picked_time_off_the_chart_goes_back_to_now(self):
+        app = self.start({"profile": PROFILE})
+        self.add("Test Lager", unit="pint (568 ml)", when="2h ago")
+        self.add("Test Lager", unit="pint (568 ml)", when="now")
+        t = app.tonight
+        t.slider.value = 1  # the end of the chart, after the second pint wears off
+        self.assertIsNotNone(t.probe)
+        t.remove(app.data["log"][1])
+        self.assertEqual((t.probe, t.marked), (None, NOW))
+        t.slider.value = 0.5
+        t.remove(app.data["log"][0])
+        self.assertIsNone(t.probe)
+        self.assertEqual(t.probe_box.style.display, "none")  # no drinks, no chart
 
     def test_favourites_list_first_and_long_lists_are_cut_short(self):
         many = CATALOGUE + [{"name": f"Lager {i}", "type": "beer", "abv": 4.0, "pour": False,

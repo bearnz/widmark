@@ -82,8 +82,9 @@ everything.
 A phone version of the Current session: your profile, the drinks you've had in the
 last 24 hours, the estimate and chart, the legal-to-drive time and the roadside
 check. Edit on a logged drink opens it in the serve form to change it; like the
-desktop, it keeps the ABV it was logged with. Planning and the chart slider are
-desktop-only for now. It
+desktop, it keeps the ABV it was logged with. The slider under the chart reads off
+the estimate and the roadside check at any time on it. Planning is desktop-only
+for now. It
 uses the same model and wording as the desktop app (`logbook.py`), with a
 [Toga](https://toga.readthedocs.io/) interface built for Android by
 [Briefcase](https://briefcase.readthedocs.io/).
