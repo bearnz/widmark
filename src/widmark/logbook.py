@@ -25,7 +25,8 @@ PACE_MINUTES = 30  # default gap between drinks when a qty of them is logged at 
 AGE = (18, 120)
 HEIGHT_CM = (100, 250)
 # How much you usually drink picks your elimination rate: regular heavy drinking clears alcohol
-# faster. The link from a weekly band to a rate is a rough rule of thumb, not from a source.
+# faster. The rates are sourced (see bac.ELIM_RATES), but the link from a weekly band to a rate
+# is a rough rule of thumb: Jones gives no rate for light drinkers, so slow is the fasting low end.
 DRINKER_LEVELS = {"light": "slow", "moderate": "typical", "heavy": "fast"}  # lightest first
 DEFAULT_LEVEL = "moderate"
 LIGHT_MAX_WEEKLY = 4  # standard drinks in a usual week

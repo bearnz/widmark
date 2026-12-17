@@ -20,7 +20,14 @@ ETHANOL_G_PER_ML = 0.789
 ML_PER_OZ = 29.5735
 STANDARD_DRINK_G = 10  # NZ/AU standard drink; the US uses 14 g
 WIDMARK_R = {"male": 0.68, "female": 0.55}  # body water distribution ratio
-ELIM_RATES = {"fast": 0.020, "typical": 0.015, "slow": 0.010}  # BAC % per hour
+# BAC % per hour. Jones AW (2010), Forensic Sci Int 200:1-20, PMID 20304569 (abstract): 0.015
+# "remains a good average value" for moderate drinkers; 0.019 for apprehended drivers, many of
+# them binge drinkers or alcoholics; 0.010-0.015 fasting and 0.015-0.020 after food; 0.025-0.035
+# for alcoholics in detox; 0.010-0.035 is the physiological range. Jones & Sternebring (1992),
+# Alcohol Alcohol 27:641-647, PMID 1292437: 20 alcoholics in detox averaged 0.023 (0.013-0.036),
+# so fast stops at 0.020 rather than an alcoholic's rate: some clear slower than average and a
+# higher rate would bring "legal to drive" forward.
+ELIM_RATES = {"fast": 0.020, "typical": 0.015, "slow": 0.010}
 ABSORB_MINUTES = 45
 ABSORB_MINUTES_FOOD = 90
 BLOOD_WATER_FRACTION = 0.8  # links Watson body water to Widmark r
