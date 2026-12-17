@@ -399,6 +399,37 @@ class AppSmokeTest(unittest.TestCase):
         self.assertIn("as a heavy drinker", w.current.detail_label["text"])
         self.assertEqual(w.current.legend_label["text"], "Bold line: you, a heavy drinker. Faint: light and moderate above.")
 
+    def test_lines_can_be_hidden_except_your_own(self):
+        w = self.window
+        w.weight.set("80")
+        w.drinker.set("heavy")
+        w.save_profile()
+        self.add_custom("568ml 5%", when="1h ago")
+        s = w.current
+        self.assertTrue(s.line_boxes["heavy"].instate(["disabled"]))
+        self.assertFalse(s.line_boxes["light"].instate(["disabled"]))
+        # Nothing built after them may end up inside one (a name clash once put the disclaimer there).
+        self.assertFalse(any(b.winfo_children() for b in s.line_boxes.values()))
+        long_end = s._chart[1]
+        s.line_shown["light"].set(False)
+        s.line_boxes["light"].invoke()  # as if clicked: back on
+        self.assertEqual(w.data["chart_hidden"], [])
+        s.line_boxes["light"].invoke()  # and off again
+        self.assertEqual(w.data["chart_hidden"], ["light"])
+        self.assertEqual(app.load_state(w.state_path)["chart_hidden"], ["light"])
+        self.assertLess(s._chart[1], long_end)  # the chart now ends when the moderate drinker is back to zero
+        self.assertEqual(s.legend_label["text"], "Bold line: you, a heavy drinker. Faint: moderate above.")
+        w.plan.search.set("568ml 5%")
+        w.plan.when.set("in 2h")
+        w.plan.add_drink()
+        self.assertFalse(w.plan.line_shown["light"].get())  # the plan tab's chart follows
+        self.assertNotIn("light", w.plan.legend_label["text"])
+        w.drinker.set("light")
+        w.save_profile()  # your own level's line is drawn even when hidden
+        self.assertTrue(s.line_shown["light"].get())
+        self.assertTrue(s.line_boxes["light"].instate(["disabled"]))
+        self.assertEqual(s.legend_label["text"], "Bold line: you, a light drinker. Faint: moderate and heavy below.")
+
     def test_log_selection_survives_the_minute_refresh(self):
         w = self.window
         w.weight.set("80")
