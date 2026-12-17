@@ -281,16 +281,17 @@ class AppSmokeTest(unittest.TestCase):
         self.assertIsNone(s.probe)  # not touched: it sits on now
         now_bac = s.now_label["text"].split("%")[0]
         self.assertTrue(s.probe_label["text"].split(": ", 1)[1].startswith(now_bac + "%"), s.probe_label["text"])
-        self.assertIn("Now, fast to slow elimination: ", s.detail_label["text"])
-        series, slow, fast = s._estimate
-        self.assertLessEqual(app.bac.bac_at(fast, series[30][0]), app.bac.bac_at(slow, series[30][0]))
+        self.assertIn("Now for a lighter drinker: light drinker ", s.detail_label["text"])
+        self.assertEqual(s.legend_label["text"], "Bold line: you, a moderate drinker. Faint: light above, heavy below.")
+        series, light = s._estimate.own, s._estimate.by_level["light"]
+        self.assertLessEqual(app.bac.bac_at(series, series[30][0]), app.bac.bac_at(light, series[30][0]))
 
         s._probe_moved("30")  # what dragging the slider to 30 minutes in does
         t = series[0][0] + 30 * app.bac.MINUTE
         self.assertEqual(s.probe, t)
         b = app.bac.bac_at(series, t)
-        self.assertEqual(s.probe_label["text"], f"At {app.bac.fmt(t)}: {b:.3f}%  (fast to slow elimination "
-                         f"{app.bac.bac_at(fast, t):.3f}-{app.bac.bac_at(slow, t):.3f}%)")
+        self.assertEqual(s.probe_label["text"], f"At {app.bac.fmt(t)}: {b:.3f}%  (light drinker "
+                         f"{app.bac.bac_at(light, t):.3f}%)")
         self.assertEqual(len(s.chart.find_withtag("probe")), 2)
         s.refresh()  # the minute tick keeps the picked time
         self.assertEqual(s.probe, t)
@@ -310,14 +311,14 @@ class AppSmokeTest(unittest.TestCase):
         self.assertTrue(s.probe_reset.instate(["disabled"]))
 
         s._probe_moved("0")  # the first drink's start: nothing absorbed yet
-        t0 = s._estimate[0][0][0]
+        t0 = s._estimate.own[0][0]
         self.assertEqual(s.probe_roadside_headline.winfo_manager(), "pack")
         self.assertEqual(s.probe_roadside_headline["text"], f"Stopped at {app.bac.fmt(t0)}: No alcohol: free to go.")
         self.assertEqual(s.probe_roadside_details.winfo_manager(), "")  # free to go has no details
         self.assertFalse(s.probe_reset.instate(["disabled"]))
-        peak_t = max(s._estimate[0], key=lambda p: p[1])[0]
+        peak_t = max(s._estimate.own, key=lambda p: p[1])[0]
         s._probe_moved(str((peak_t - t0) / app.bac.MINUTE))
-        stop = app.roadside.check(app.bac.bac_at(s._estimate[0], peak_t), 35)
+        stop = app.roadside.check(app.bac.bac_at(s._estimate.own, peak_t), 35)
         self.assertEqual(s.probe_roadside_headline["text"], f"Stopped at {app.bac.fmt(peak_t)}: {stop.headline}")
         self.assertEqual(s.probe_roadside_details["text"], "\n".join(stop.details))
 
@@ -383,6 +384,20 @@ class AppSmokeTest(unittest.TestCase):
         w.age.set("35")
         w.save_profile()
         self.assertEqual(w.data["profile"]["age"], 35)
+
+    def test_drinker_level_is_saved_and_guided_by_sex(self):
+        w = self.window
+        self.assertEqual(w.drinker.get(), "moderate")
+        self.assertIn("NZ's low-risk limit for men", w.drinker_guide["text"])
+        w.sex.set("female")
+        self.assertIn("moderate 5 to 10 (NZ's low-risk limit for women)", w.drinker_guide["text"])
+        w.weight.set("60")
+        w.drinker.set("heavy")
+        w.save_profile()
+        self.assertEqual(w.data["profile"]["drinker"], "heavy")
+        self.add_custom("330ml 5%", when="1h ago")
+        self.assertIn("as a heavy drinker", w.current.detail_label["text"])
+        self.assertEqual(w.current.legend_label["text"], "Bold line: you, a heavy drinker. Faint: light and moderate above.")
 
     def test_log_selection_survives_the_minute_refresh(self):
         w = self.window

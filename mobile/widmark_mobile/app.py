@@ -20,6 +20,7 @@ from widmark import bac, list_edits, logbook, roadside
 SHADES = {logbook.GREEN: "#43a047", logbook.ORANGE: "#fb8c00", logbook.RED: "#e53935"}
 LEVEL = {"clear": logbook.GREEN, "infringement": logbook.ORANGE, "court": logbook.RED}
 GREY, BLUE, PROBE = "#8a8a8a", "#42a5f5", "#ab47bc"  # PROBE: the time picked on the chart's slider
+FAINT = "#42a5f559"  # the chart's lines for the other drinker levels: BLUE at 35% opacity
 CHAR_PX = 6.4  # about how wide a character of label text is, for wrapping long lines (6.0 on the phone)
 BOLD, TITLE = 1.15, 1.8  # how much wider bold and title (16) characters are
 LIST_TITLE, LIST_INDENT = 1.6, 90  # a drink list title's characters, and the room the list keeps left of it
@@ -258,7 +259,7 @@ class Tonight:
         self.stop_details = toga.Label("")
         self.chart = toga.Canvas(height=220, flex=1, on_resize=self.resized)
         self.size = (0, 0)
-        self.plotted = None  # (series, now, legal time) last drawn, to redraw on a resize
+        self.plotted = None  # (logbook.Estimate, now, legal time) last drawn, to redraw on a resize
         # A slider along the chart's time axis reads off the estimate at any time on it.
         self.probe = None  # the time picked on the slider; None follows now
         self.marked = None  # the time marked on the chart
@@ -267,12 +268,13 @@ class Tonight:
         self.slider = toga.Slider(min=0, max=1, on_change=self.slid,
                                   margin_left=CHART_LEFT - SLIDER_INSET, margin_right=CHART_RIGHT - SLIDER_INSET)
         keep_drags(self.slider)
+        self.legend = toga.Label("", color=GREY)
         self.probe_label = toga.Label("", font_weight="bold")
         self.probe_reset = toga.Button("Back to now", on_press=self.reset_probe)
         self.probe_stop_headline = toga.Label("", font_weight="bold")
         self.probe_stop_details = toga.Label("")
         self.probe_box = toga.Box(direction="column", gap=6, children=[
-            self.slider, self.probe_label, self.probe_reset, self.probe_stop_headline, self.probe_stop_details])
+            self.slider, self.legend, self.probe_label, self.probe_reset, self.probe_stop_headline, self.probe_stop_details])
         self.disclaimer = toga.Label("", color=GREY)
         self.log_box = toga.Box(direction="column", gap=10)
         self.clear_button = toga.Button("Clear all", on_press=self.clear_all)
@@ -298,12 +300,13 @@ class Tonight:
         self.details.text = app.wrap(s.details)
         self.disclaimer.text = app.wrap(DISCLAIMER)
         self.show_roadside(self.stop_headline, self.stop_details, s.roadside_bac, note=[ROADSIDE_NOTE])
-        self.plotted = (s.series[0], now, s.legal_time) if s.series else None
+        self.plotted = (s.series, now, s.legal_time) if s.series else None
         show(self.chart, self.plotted is not None)
         show(self.probe_box, self.plotted is not None)
         if s.series:
             self.series, self.now = s.series, now
-            self.span = (s.series[0][0][0], max(s.series[0][-1][0], now))
+            self.span = logbook.chart_span(s.series, now)
+            self.legend.text = app.wrap(logbook.chart_legend(s.series))
             if self.probe is not None and not self.span[0] <= self.probe <= self.span[1]:
                 self.probe = None  # the drinks changed and the picked time is off the chart
             self.place_slider()
@@ -410,18 +413,19 @@ class Tonight:
         self.draw()
 
     def draw(self):
-        """The estimate over time, with the 0.05% and 0.08% limits, now and legal to drive."""
+        """The estimate over time at your drinker level bold, over the other levels' faint lines,
+        with the 0.05% and 0.08% limits, now and legal to drive."""
         c = self.chart
         c.root_state.drawing_actions.clear()  # Toga 0.6 has no public way to wipe a canvas
         c.redraw()
         w, h = self.size
         if not self.plotted or w < 100 or h < 80:
             return
-        series, now, legal = self.plotted
+        estimate, now, legal = self.plotted
         left, right, top, bottom = CHART_LEFT, w - CHART_RIGHT, 10, h - 20
-        t0, t1 = series[0][0], max(series[-1][0], now)
+        t0, t1 = logbook.chart_span(estimate, now)
         span = (t1 - t0).total_seconds() or 1
-        ymax = max(0.1, max(b for _, b in series) * 1.15)
+        ymax = max(0.1, max(b for _, b in estimate.lightest) * 1.15)  # the lightest drinker peaks highest
         font = toga.Font(toga.constants.SYSTEM, 9)
 
         def x(t):
@@ -440,6 +444,16 @@ class Tonight:
             c.fill_style = colour
             c.fill_text(s, tx, ty, font=font, baseline=baseline)
 
+        def plot(series, colour, width):
+            c.begin_path()
+            c.move_to(x(series[0][0]), y(series[0][1]))
+            for t, b in logbook.chart_line(series):
+                c.line_to(x(t), y(b))
+            c.stroke(color=colour, line_width=width)
+
+        for level, series in estimate.by_level.items():
+            if level != estimate.level:
+                plot(series, FAINT, 1.5)
         line(left, bottom, right, bottom, GREY)
         line(left, top, left, bottom, GREY)
         text("0", 2, bottom, GREY)
@@ -453,11 +467,7 @@ class Tonight:
             line(x(tick), bottom, x(tick), bottom + 4, GREY)
             text(tick.astimezone().strftime("%H:%M"), x(tick) - 14, bottom + 6, GREY, Baseline.TOP)
             tick += step
-        c.begin_path()
-        c.move_to(x(series[0][0]), y(series[0][1]))
-        for t, b in series[::5] + [series[-1]]:
-            c.line_to(x(t), y(b))
-        c.stroke(color=BLUE, line_width=2)
+        plot(estimate.own, BLUE, 2.5)
         if legal and t0 <= legal <= t1:
             line(x(legal), top, x(legal), bottom, SHADES[logbook.GREEN], dash=[2, 2])
             text("legal to drive", x(legal) + 3, top + 12, SHADES[logbook.GREEN], Baseline.TOP)
@@ -468,7 +478,7 @@ class Tonight:
             t = self.marked
             line(x(t), top, x(t), bottom, PROBE, width=2)
             c.begin_path()
-            c.arc(x(t), y(bac.bac_at(series, t)), 4)
+            c.arc(x(t), y(bac.bac_at(estimate.own, t)), 4)
             c.fill(color=PROBE)
 
 
@@ -482,14 +492,23 @@ class Profile:
         self.age = toga.NumberInput(step=1, value=p.get("age"))
         self.weight = toga.NumberInput(step=0.1, value=p.get("weight"))
         self.height = toga.NumberInput(step=1, value=p.get("height"))
+        self.drinker = toga.Selection(items=list(logbook.DRINKER_LEVELS), value=logbook.drinker_level(p))
+        self.drinker_guide = toga.Label("", color=GREY)
+        self.sex.on_change = lambda w, **kw: self.show_drinker_guide()
         self.r_label = toga.Label("", color=GREY)
         self.root = toga.ScrollContainer(horizontal=False, content=toga.Box(direction="column", margin=12, gap=6, children=[
             toga.Label("Sex"), self.sex, toga.Label("Age (optional)"), self.age,
             toga.Label("Weight (kg)"), self.weight, toga.Label("Height in cm (optional)"), self.height,
+            toga.Label("Drinker level"), self.drinker, self.drinker_guide,
             toga.Button("Save profile", on_press=self.save, margin_top=8), self.r_label,
         ]))
 
+    def show_drinker_guide(self):
+        """The weekly drinks guide for the drinker level, for the sex picked in the form."""
+        self.drinker_guide.text = self.app.wrap(logbook.drinker_guide(self.sex.value))
+
     def refresh(self):
+        self.show_drinker_guide()
         p = self.app.data["profile"]
         if p.get("weight"):
             r, how = logbook.body_water(p)
@@ -501,7 +520,8 @@ class Profile:
         def text(field):
             return "" if field.value is None else str(field.value)
         try:
-            profile = logbook.check_profile(self.sex.value, text(self.age), text(self.weight), text(self.height))
+            profile = logbook.check_profile(self.sex.value, text(self.age), text(self.weight), text(self.height),
+                                            self.drinker.value)
         except ValueError as e:
             await self.app.tell("Profile", str(e), error=True)
             return

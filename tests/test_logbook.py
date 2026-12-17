@@ -111,54 +111,107 @@ class StateTest(unittest.TestCase):
 class LegalToDriveTest(unittest.TestCase):
     START = datetime(2026, 10, 31, 20, 0).astimezone()
 
-    def series(self, grams):
-        """(typical, slow) BAC series for one drink of `grams` at START, for an 80 kg man."""
-        return [bac.simulate([bac.Drink(self.START, grams)], 80, 0.68, bac.ELIM_RATES[k])
-                for k in ("typical", "slow")]
+    def estimate(self, grams, level="moderate"):
+        """The Estimate for one drink of `grams` at START, for an 80 kg man of drinker level `level`."""
+        return logbook.Estimate({k: bac.simulate([bac.Drink(self.START, grams)], 80, 0.68, bac.ELIM_RATES[v])
+                                 for k, v in logbook.DRINKER_LEVELS.items()}, level)
 
-    def test_a_plan_over_the_limit_gives_when_and_the_slow_time(self):
-        typical, slow = self.series(60)
-        t, text, colour = logbook.legal_to_drive(typical, slow, 35)
-        self.assertEqual(t, bac.time_below(typical, 0.05))
-        fmt, t_slow = bac.fmt, bac.time_below(slow, 0.05)
-        wait, wait_slow = (logbook.format_duration((x - self.START) / bac.MINUTE) for x in (t, t_slow))
+    def at(self, est, level, limit=0.05):
+        return bac.time_below(est.by_level[level], limit)
+
+    def test_a_plan_over_the_limit_gives_when_and_the_lighter_time(self):
+        est = self.estimate(60)
+        t, text, colour = logbook.legal_to_drive(est, 35)
+        self.assertEqual(t, self.at(est, "moderate"))
+        fmt, t_light = bac.fmt, self.at(est, "light")
+        wait, wait_light = (logbook.format_duration((x - self.START) / bac.MINUTE) for x in (t, t_light))
         self.assertEqual(text, f"Legal to drive again from about {fmt(t)} ({wait} after your first drink), "
-                               f"or {fmt(t_slow)} ({wait_slow} after your first drink) if you clear alcohol slowly")
+                               f"or {fmt(t_light)} ({wait_light} after your first drink) for a light drinker")
         self.assertEqual(colour, logbook.RED)
 
+    def test_only_lighter_drinkers_times_are_given(self):
+        est = self.estimate(60, "heavy")
+        t, text, _ = logbook.legal_to_drive(est, 35)
+        self.assertEqual(t, self.at(est, "heavy"))
+        moderate, light = self.at(est, "moderate"), self.at(est, "light")
+        self.assertLess(t, moderate)
+        self.assertRegex(text, rf"^Legal to drive again from about {bac.fmt(t)} .*, or {bac.fmt(moderate)} "
+                               rf".* for a moderate drinker and {bac.fmt(light)} .* for a light drinker$")
+        _, text, _ = logbook.legal_to_drive(self.estimate(60, "light"), 35)
+        self.assertNotIn("drinker", text)  # nobody clears it more slowly than a light drinker
+
     def test_tonight_gives_the_wait_from_now_rounded_up(self):
-        typical, slow = self.series(60)
-        t, t_slow = bac.time_below(typical, 0.05), bac.time_below(slow, 0.05)
+        est = self.estimate(60)
+        t, t_light = self.at(est, "moderate"), self.at(est, "light")
         now = t - timedelta(hours=2, minutes=14, seconds=30)
-        _, text, _ = logbook.legal_to_drive(typical, slow, 35, now)
+        _, text, _ = logbook.legal_to_drive(est, 35, now)
         self.assertIn(f"{bac.fmt(t)} (in 2h15m), or ", text)
         now = t + timedelta(minutes=1)
-        _, text, _ = logbook.legal_to_drive(typical, slow, 35, now)
-        self.assertIn(f"not until {bac.fmt(t_slow)} (in {logbook.format_duration((t_slow - now) / bac.MINUTE)})",
-                      text)
+        _, text, _ = logbook.legal_to_drive(est, 35, now)
+        self.assertIn(f"not until {bac.fmt(t_light)} (in {logbook.format_duration((t_light - now) / bac.MINUTE)})"
+                      " for a light drinker", text)
+
+    def test_a_heavy_drinker_past_their_time_hears_only_the_times_still_to_come(self):
+        est = self.estimate(60, "heavy")
+        now = self.at(est, "moderate") + timedelta(minutes=1)
+        _, text, colour = logbook.legal_to_drive(est, 35, now)
+        self.assertEqual(colour, logbook.ORANGE)
+        self.assertNotIn("moderate drinker", text)
+        self.assertTrue(text.endswith("for a light drinker"), text)
 
     def test_under_20_means_back_to_zero(self):
-        typical, slow = self.series(10)
-        t, text, _ = logbook.legal_to_drive(typical, slow, 19)
-        self.assertEqual(t, typical[-1][0])
-        self.assertIn(bac.fmt(slow[-1][0]), text)
+        est = self.estimate(10)
+        t, text, _ = logbook.legal_to_drive(est, 19)
+        self.assertEqual(t, est.own[-1][0])
+        self.assertIn(bac.fmt(est.lightest[-1][0]), text)
 
     def test_never_over_the_limit(self):
-        t, text, colour = logbook.legal_to_drive(*self.series(10), None)
+        t, text, colour = logbook.legal_to_drive(self.estimate(10), None)
         self.assertIsNone(t)
         self.assertEqual(text, "Legal to drive the whole time: under the 0.05% adult limit "
                                "(assuming you're 20 or over)")
         self.assertEqual(colour, logbook.GREEN)
 
-    def test_now_against_the_typical_and_slow_times(self):
-        typical, slow = self.series(60)
-        t, t_slow = bac.time_below(typical, 0.05), bac.time_below(slow, 0.05)
+    def test_now_against_your_time_and_the_lighter_ones(self):
+        est = self.estimate(60)
+        t, t_light = self.at(est, "moderate"), self.at(est, "light")
         for now, start, colour in ((self.START + timedelta(hours=1), "Legal to drive again", logbook.RED),
-                                   (t + (t_slow - t) / 2, "Probably legal to drive now", logbook.ORANGE),
-                                   (t_slow, "Legal to drive now", logbook.GREEN)):
-            _, text, got = logbook.legal_to_drive(typical, slow, 35, now)
+                                   (t + (t_light - t) / 2, "Probably legal to drive now", logbook.ORANGE),
+                                   (t_light, "Legal to drive now", logbook.GREEN)):
+            _, text, got = logbook.legal_to_drive(est, 35, now)
             self.assertTrue(text.startswith(start), text)
             self.assertEqual(got, colour)
+
+
+class DrinkerLevelTest(unittest.TestCase):
+    def test_levels_map_to_elimination_rates_lightest_first(self):
+        self.assertEqual(list(logbook.DRINKER_LEVELS), ["light", "moderate", "heavy"])
+        rates = [bac.ELIM_RATES[v] for v in logbook.DRINKER_LEVELS.values()]
+        self.assertEqual(rates, sorted(rates))  # heavier drinkers clear alcohol faster
+
+    def test_a_profile_without_a_level_is_moderate(self):
+        self.assertEqual(logbook.drinker_level({}), "moderate")
+        self.assertEqual(logbook.drinker_level({"drinker": "nonsense"}), "moderate")
+        self.assertEqual(logbook.drinker_level({"drinker": "heavy"}), "heavy")
+
+    def test_the_guide_uses_the_nz_weekly_limit_for_your_sex(self):
+        self.assertIn("light up to 4, moderate 5 to 15 (NZ's low-risk limit for men), heavy more than 15",
+                      logbook.drinker_guide("male"))
+        self.assertIn("moderate 5 to 10 (NZ's low-risk limit for women), heavy more than 10",
+                      logbook.drinker_guide("female"))
+
+    def test_lighter_levels_nearest_first(self):
+        est = LegalToDriveTest().estimate(30, "heavy")
+        self.assertEqual([k for k, _ in est.lighter()], ["moderate", "light"])
+        est.level = "light"
+        self.assertEqual(est.lighter(), [])
+
+    def test_legend_says_which_line_is_yours(self):
+        est = LegalToDriveTest().estimate(30)
+        self.assertEqual(logbook.chart_legend(est),
+                         "Bold line: you, a moderate drinker. Faint: light above, heavy below.")
+        est.level = "heavy"
+        self.assertEqual(logbook.chart_legend(est), "Bold line: you, a heavy drinker. Faint: light and moderate above.")
 
 
 LAGER = {"name": "Test Lager", "type": "beer", "abv": 5.0, "pour": False,
@@ -171,10 +224,13 @@ NOW = datetime(2026, 10, 31, 23, 0).astimezone()
 
 class CheckProfileTest(unittest.TestCase):
     def test_reads_numbers_and_blanks(self):
+        self.assertEqual(logbook.check_profile("male", "35", "80", "180", "heavy")["drinker"], "heavy")
+        with self.assertRaisesRegex(ValueError, "Drinker level"):
+            logbook.check_profile("male", "35", "80", "180", "extreme")
         self.assertEqual(logbook.check_profile("male", "35", "80", "180"),
-                         {"sex": "male", "age": 35.0, "weight": 80.0, "height": 180.0})
+                         {"sex": "male", "age": 35.0, "weight": 80.0, "height": 180.0, "drinker": "moderate"})
         self.assertEqual(logbook.check_profile("female", " ", "60", ""),
-                         {"sex": "female", "age": None, "weight": 60.0, "height": None})
+                         {"sex": "female", "age": None, "weight": 60.0, "height": None, "drinker": "moderate"})
 
     def test_says_what_is_wrong(self):
         with self.assertRaisesRegex(ValueError, "must be numbers"):
@@ -276,7 +332,8 @@ class SummariseTest(unittest.TestCase):
     def test_tonight_is_about_now(self):
         log = [self.pint(NOW - timedelta(minutes=40)), self.pint(NOW - timedelta(minutes=20))]
         s = logbook.summarise(self.PROFILE, log, NOW)
-        typical = s.series[0]
+        typical = s.series.own
+        self.assertEqual(s.series.level, "moderate")
         self.assertEqual(s.roadside_bac, bac.bac_at(typical, NOW))
         self.assertEqual(s.headline, f"{s.roadside_bac:.3f}% now")
         self.assertEqual(s.colour, logbook.bac_colour(s.roadside_bac))
@@ -286,17 +343,41 @@ class SummariseTest(unittest.TestCase):
 
     def test_a_plan_is_about_its_peak(self):
         s = logbook.summarise(self.PROFILE, [self.pint(NOW + timedelta(hours=2))], NOW, planning=True)
-        peak_t, peak = max(s.series[0], key=lambda p: p[1])
+        peak_t, peak = max(s.series.own, key=lambda p: p[1])
         self.assertEqual((s.roadside_bac, s.peak_time), (peak, peak_t))
         self.assertTrue(s.headline.startswith("Peak "), s.headline)
 
     def test_at_time_reads_the_estimate_off_the_chart(self):
         s = logbook.summarise(self.PROFILE, [self.pint(NOW - timedelta(minutes=40))], NOW)
-        typical, slow, fast = s.series
+        light = s.series.by_level["light"]
         b, text = logbook.at_time(s.series, NOW)
-        self.assertEqual(b, bac.bac_at(typical, NOW))
-        self.assertEqual(text, f"At {bac.fmt(NOW)}: {b:.3f}%  (fast to slow elimination "
-                               f"{bac.bac_at(fast, NOW):.3f}-{bac.bac_at(slow, NOW):.3f}%)")
+        self.assertEqual(b, bac.bac_at(s.series.own, NOW))
+        self.assertEqual(text, f"At {bac.fmt(NOW)}: {b:.3f}%  (light drinker {bac.bac_at(light, NOW):.3f}%)")
+
+    def test_your_drinker_level_drives_the_numbers(self):
+        log = [self.pint(NOW - timedelta(minutes=90)), self.pint(NOW - timedelta(minutes=60))]
+        heavy = logbook.summarise({**self.PROFILE, "drinker": "heavy"}, log, NOW)
+        moderate = logbook.summarise(self.PROFILE, log, NOW)
+        self.assertLess(heavy.roadside_bac, moderate.roadside_bac)  # cleared faster
+        self.assertEqual(heavy.roadside_bac, bac.bac_at(heavy.series.by_level["heavy"], NOW))
+        self.assertIn("as a heavy drinker", heavy.details)
+        self.assertIn(f"Now for a lighter drinker: moderate drinker {moderate.roadside_bac:.3f}%, light drinker ",
+                      heavy.details)
+        light = logbook.summarise({**self.PROFILE, "drinker": "light"}, log, NOW)
+        self.assertNotIn("lighter drinker", light.details)
+        self.assertNotIn("heavy", light.details + light.legal_text)  # a heavier drinker's numbers are no use to them
+
+    def test_chart_covers_every_level(self):
+        log = [self.pint(NOW - timedelta(minutes=40)), self.pint(NOW - timedelta(minutes=20))]
+        est = logbook.summarise(self.PROFILE, log, NOW).series
+        light, heavy = est.by_level["light"], est.by_level["heavy"]
+        self.assertIs(est.lightest, light)
+        t0, t1 = logbook.chart_span(est, NOW)
+        self.assertEqual((t0, t1), (light[0][0], light[-1][0]))  # the light drinker is the last back to zero
+        self.assertGreater(t1, est.own[-1][0])
+        self.assertGreater(est.own[-1][0], heavy[-1][0])
+        self.assertEqual(logbook.chart_span(est, t1 + timedelta(hours=1))[1], t1 + timedelta(hours=1))
+        self.assertEqual(logbook.chart_line(est.own)[-1], est.own[-1])
 
     def test_colours_follow_the_limits(self):
         self.assertEqual([logbook.bac_colour(b) for b in (0.0, 0.05, 0.08)], ["", logbook.ORANGE, logbook.RED])

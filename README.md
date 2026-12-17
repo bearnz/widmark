@@ -14,11 +14,16 @@ given reading.
 ## Features
 
 - **Live estimate and chart.** Log drinks as you go and see your current BAC, the
-  peak, and when it falls below 0.08%, 0.05% and zero, charted over time with a
-  fast-to-slow elimination range. A slider reads the estimate off any point on the
-  chart.
+  peak, and when it falls below 0.08%, 0.05% and zero, charted over time. Your
+  drinker level's line is bold, with the other levels' lines faint behind it. A
+  slider reads the estimate off any point on the chart.
+- **Drinker level.** Light, moderate or heavy, picked in the profile from a guide to
+  standard drinks in a usual week (NZ's low-risk limit, 10 for women and 15 for men,
+  is the top of moderate). It sets how fast you clear alcohol, and every number
+  follows it, with the later times and higher BACs of lighter drinkers alongside.
 - **Legal-to-drive time.** When you'd be under the NZ limit for your age (0.05%, or
-  zero under 20) at the typical elimination rate, with the later time for a slow one.
+  zero under 20) at your drinker level's elimination rate, with the later times
+  for lighter drinkers.
 - **Roadside check.** The infringement or court outcome NZ law sets for a first
   offence at that BAC, from NZTA and Community Law pages (listed in `src/widmark/roadside.py`).
   Not legal advice.
@@ -49,10 +54,12 @@ BAC = alcohol (g) / (body weight (g) × r) × 100  −  elimination rate × hour
 `r` is the fraction of body weight that is water: a fixed factor by sex, or from
 the Watson formula when age and height are known. The app steps through time a
 minute at a time: each drink is absorbed at a steady rate over 45 minutes (90 with
-food), and the body clears a constant 0.015% per hour while BAC is above zero
-(0.010–0.020% for the slow and fast range). These constants are commonly quoted
-values that haven't been checked against a specific source, which is one reason
-the app shows a range rather than a single answer.
+food), and the body clears a constant rate while BAC is above zero: 0.010% per
+hour for a light drinker, 0.015% for a moderate one and 0.020% for a heavy one
+(regular heavy drinking speeds elimination up). 0.015% is the commonly quoted
+average, with most people somewhere in 0.010–0.025%, but the absorption times and
+the link from a weekly drinks band to a rate are rules of thumb, not from a
+source, which is one reason the app shows the lighter levels' numbers too.
 
 ## Getting started
 
