@@ -269,12 +269,20 @@ class Tonight:
                                   margin_left=CHART_LEFT - SLIDER_INSET, margin_right=CHART_RIGHT - SLIDER_INSET)
         keep_drags(self.slider)
         self.legend = toga.Label("", color=GREY)
+        # Which drinker levels' lines to draw; your own level's is always drawn.
+        self.line_switches = {level: toga.Switch(level, value=True, on_change=self.line_changed)
+                              for level in logbook.DRINKER_LEVELS}
+        self.setting_lines = False  # refresh is setting the switches, not a tap
+        # The label goes above the switches: the three of them only just fit across a phone.
+        self.lines = toga.Box(direction="column", children=[
+            toga.Label("Lines on the chart:", color=GREY),
+            toga.Box(direction="row", gap=12, children=list(self.line_switches.values()))])
         self.probe_label = toga.Label("", font_weight="bold")
         self.probe_reset = toga.Button("Back to now", on_press=self.reset_probe)
         self.probe_stop_headline = toga.Label("", font_weight="bold")
         self.probe_stop_details = toga.Label("")
         self.probe_box = toga.Box(direction="column", gap=6, children=[
-            self.slider, self.legend, self.probe_label, self.probe_reset, self.probe_stop_headline, self.probe_stop_details])
+            self.slider, self.legend, self.lines, self.probe_label, self.probe_reset, self.probe_stop_headline, self.probe_stop_details])
         self.disclaimer = toga.Label("", color=GREY)
         self.log_box = toga.Box(direction="column", gap=10)
         self.clear_button = toga.Button("Clear all", on_press=self.clear_all)
@@ -305,8 +313,15 @@ class Tonight:
         show(self.probe_box, self.plotted is not None)
         if s.series:
             self.series, self.now = s.series, now
-            self.span = logbook.chart_span(s.series, now)
-            self.legend.text = app.wrap(logbook.chart_legend(s.series))
+            hidden = data["chart_hidden"]
+            self.span = logbook.chart_span(s.series, now, hidden)
+            self.legend.text = app.wrap(logbook.chart_legend(s.series, hidden))
+            self.setting_lines = True  # setting Switch.value fires on_change
+            for level, switch in self.line_switches.items():
+                own = level == s.series.level
+                switch.value = own or level not in hidden
+                switch.enabled = not own
+            self.setting_lines = False
             if self.probe is not None and not self.span[0] <= self.probe <= self.span[1]:
                 self.probe = None  # the drinks changed and the picked time is off the chart
             self.place_slider()
@@ -361,6 +376,16 @@ class Tonight:
         self.show_roadside(self.probe_stop_headline, self.probe_stop_details,
                            b if self.probe is not None else None, prefix=f"Stopped at {bac.fmt(t)}: ")
         self.draw()
+
+    def line_changed(self, switch, **kw):
+        """Show or hide a drinker level's line on the chart, and keep the choice."""
+        if self.setting_lines:
+            return
+        level = switch.text
+        hidden = [k for k in self.app.data["chart_hidden"] if k != level] + ([] if switch.value else [level])
+        self.app.data["chart_hidden"] = [k for k in logbook.DRINKER_LEVELS if k in hidden]
+        self.app.save()
+        self.refresh()
 
     def roadside_changed(self, switch, **kw):
         if switch.value != self.app.data["roadside_check"]:
@@ -423,9 +448,10 @@ class Tonight:
             return
         estimate, now, legal = self.plotted
         left, right, top, bottom = CHART_LEFT, w - CHART_RIGHT, 10, h - 20
-        t0, t1 = logbook.chart_span(estimate, now)
+        hidden = self.app.data["chart_hidden"]
+        t0, t1 = logbook.chart_span(estimate, now, hidden)
         span = (t1 - t0).total_seconds() or 1
-        ymax = max(0.1, max(b for _, b in estimate.lightest) * 1.15)  # the lightest drinker peaks highest
+        ymax = logbook.chart_top(estimate, hidden)
         font = toga.Font(toga.constants.SYSTEM, 9)
 
         def x(t):
@@ -451,9 +477,9 @@ class Tonight:
                 c.line_to(x(t), y(b))
             c.stroke(color=colour, line_width=width)
 
-        for level, series in estimate.by_level.items():
+        for level in logbook.chart_levels(estimate, hidden):
             if level != estimate.level:
-                plot(series, FAINT, 1.5)
+                plot(estimate.by_level[level], FAINT, 1.5)
         line(left, bottom, right, bottom, GREY)
         line(left, top, left, bottom, GREY)
         text("0", 2, bottom, GREY)

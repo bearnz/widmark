@@ -15,8 +15,9 @@ given reading.
 
 - **Live estimate and chart.** Log drinks as you go and see your current BAC, the
   peak, and when it falls below 0.08%, 0.05% and zero, charted over time. Your
-  drinker level's line is bold, with the other levels' lines faint behind it. A
-  slider reads the estimate off any point on the chart.
+  drinker level's line is bold, with the other levels' lines faint behind it; the
+  Lines checkboxes under the chart hide any of those (never your own). A slider
+  reads the estimate off any point on the chart.
 - **Drinker level.** Light, moderate or heavy, picked in the profile from a guide to
   standard drinks in a usual week (NZ's low-risk limit, 10 for women and 15 for men,
   is the top of moderate). It sets how fast you clear alcohol, and every number

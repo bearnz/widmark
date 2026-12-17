@@ -14,7 +14,7 @@ from widmark import bac, roadside
 from widmark_desktop import build_drinks, phone, publish
 from widmark.logbook import (CATALOGUE, CUSTOM_RE, DEFAULT_SERVE_TYPES, GREEN, MAX_QTY, ORANGE, OTHER, RED,
                      STATE, TYPES, NoAbv, NothingPicked, StateError, amount, at_time, bac_colour, chart_legend,
-                     chart_line, chart_span, check_profile, DRINKER_LEVELS, drinker_guide, drinker_level,
+                     chart_levels, chart_line, chart_span, chart_top, check_profile, DRINKER_LEVELS, drinker_guide, drinker_level,
                      body_water, describe, entry_grams, entry_time, first_serve, format_duration,
                      fmt_num, load_catalogue, load_state, make_entry, matching_drinks, move_old_state,
                      optional_abv, recent, save_state, suggested_over, summarise, unit_text)
@@ -261,6 +261,14 @@ class App(tk.Tk):
         self.data["roadside_check"] = self.roadside_on.get()
         self.save()
 
+    def show_line(self, level, shown):
+        """Show or hide a drinker level's line on both tabs' charts, and keep the choice."""
+        hidden = [k for k in self.data["chart_hidden"] if k != level] + ([] if shown else [level])
+        self.data["chart_hidden"] = [k for k in DRINKER_LEVELS if k in hidden]
+        self.save()
+        for s in self.sessions:
+            s.refresh()
+
     def save(self):
         save_state(self.data, self.state_path)
         self.refresh()
@@ -499,6 +507,16 @@ class Session(ttk.Frame):
         self.probe_scale.pack(anchor="w")
         self.legend_label = ttk.Label(self.probe_row, foreground=HINT)
         self.legend_label.pack(anchor="w")
+        # Which drinker levels' lines to draw; your own level's is always drawn.
+        lines = ttk.Frame(self.probe_row)
+        lines.pack(anchor="w")
+        ttk.Label(lines, text="Lines:", foreground=HINT).pack(side="left")
+        self.line_shown, self.line_boxes = {}, {}
+        for level in DRINKER_LEVELS:
+            var = self.line_shown[level] = tk.BooleanVar(value=True)
+            check = self.line_boxes[level] = ttk.Checkbutton(
+                lines, text=level, variable=var, command=lambda k=level: self.app.show_line(k, self.line_shown[k].get()))
+            check.pack(side="left", padx=(6, 0))
         line = ttk.Frame(self.probe_row)
         line.pack(anchor="w")
         self.probe_label = ttk.Label(line, font=("Segoe UI", 10, "bold"))
@@ -867,8 +885,13 @@ class Session(ttk.Frame):
         self._show_roadside(s.roadside_bac)
         if s.series is None:
             return
-        self.draw_chart(s.series, now, s.legal_time)
-        self.legend_label["text"] = chart_legend(s.series)
+        hidden = self.app.data["chart_hidden"]
+        self.draw_chart(s.series, now, s.legal_time, hidden)
+        self.legend_label["text"] = chart_legend(s.series, hidden)
+        for level, box in self.line_boxes.items():
+            own = level == s.series.level
+            self.line_shown[level].set(own or level not in hidden)
+            box.state(["disabled"] if own else ["!disabled"])
         self._estimate = s.series
         t0, t1 = self._chart[:2]
         if self.probe is not None and not t0 <= self.probe <= t1:
@@ -933,14 +956,14 @@ class Session(ttk.Frame):
         if details["text"]:
             details.pack(anchor="w")
 
-    def draw_chart(self, estimate, now, legal=None):
+    def draw_chart(self, estimate, now, legal=None, hidden=()):
         """The estimate at your drinker level bold, over the other levels' faint lines."""
         c = self.chart
         w, h = int(c["width"]), int(c["height"])
         left, right, top, bottom = 44, w - 12, 12, h - 22
-        t0, t1 = chart_span(estimate, now)
+        t0, t1 = chart_span(estimate, now, hidden)
         span = (t1 - t0).total_seconds() or 1
-        ymax = max(0.1, max(b for _, b in estimate.lightest) * 1.15)  # the lightest drinker peaks highest
+        ymax = chart_top(estimate, hidden)
 
         def x(t):
             return left + (t - t0).total_seconds() / span * (right - left)
@@ -952,9 +975,9 @@ class Session(ttk.Frame):
         def plot(series, colour, width):
             c.create_line(*[v for t, b in chart_line(series) for v in (x(t), y(b))], fill=colour, width=width)
 
-        for level, series in estimate.by_level.items():
+        for level in chart_levels(estimate, hidden):
             if level != estimate.level:
-                plot(series, FAINT, 1.5)
+                plot(estimate.by_level[level], FAINT, 1.5)
         c.create_line(left, bottom, right, bottom, fill="#999")
         c.create_line(left, top, left, bottom, fill="#999")
         c.create_text(left - 4, bottom, text="0", anchor="e", font=small, fill=HINT)
