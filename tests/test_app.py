@@ -282,7 +282,7 @@ class AppSmokeTest(unittest.TestCase):
         now_bac = s.now_label["text"].split("%")[0]
         self.assertTrue(s.probe_label["text"].split(": ", 1)[1].startswith(now_bac + "%"), s.probe_label["text"])
         self.assertIn("Now for a lighter drinker: light drinker ", s.detail_label["text"])
-        self.assertEqual(s.legend_label["text"], "Bold line: you, a moderate drinker. Faint: light above, heavy below.")
+        self.assertEqual(s.legend_label["text"], "Bold line: you, a moderate drinker. Faint: light above, heavy and very heavy below.")
         series, light = s._estimate.own, s._estimate.by_level["light"]
         self.assertLessEqual(app.bac.bac_at(series, series[30][0]), app.bac.bac_at(light, series[30][0]))
 
@@ -397,7 +397,8 @@ class AppSmokeTest(unittest.TestCase):
         self.assertEqual(w.data["profile"]["drinker"], "heavy")
         self.add_custom("330ml 5%", when="1h ago")
         self.assertIn("as a heavy drinker", w.current.detail_label["text"])
-        self.assertEqual(w.current.legend_label["text"], "Bold line: you, a heavy drinker. Faint: light and moderate above.")
+        self.assertEqual(w.current.legend_label["text"],
+                         "Bold line: you, a heavy drinker. Faint: light and moderate above, very heavy below.")
 
     def test_lines_are_hidden_from_the_profile_except_your_own(self):
         w = self.window
@@ -417,7 +418,8 @@ class AppSmokeTest(unittest.TestCase):
         self.assertEqual(w.data["chart_hidden"], ["light"])
         self.assertEqual(app.load_state(w.state_path)["chart_hidden"], ["light"])
         self.assertLess(s._chart[1], long_end)  # the chart now ends when the moderate drinker is back to zero
-        self.assertEqual(s.legend_label["text"], "Bold line: you, a heavy drinker. Faint: moderate above.")
+        self.assertEqual(s.legend_label["text"],
+                         "Bold line: you, a heavy drinker. Faint: moderate above, very heavy below.")
         w.plan.search.set("568ml 5%")
         w.plan.when.set("in 2h")
         w.plan.add_drink()

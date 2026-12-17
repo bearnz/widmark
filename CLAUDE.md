@@ -17,9 +17,13 @@ Your profile, the last 24 hours of drinks and your plan are saved to
 time, so two can't overwrite each other's drinks. Times can be rough: `now`,
 `9pm`, `~21:30`, `noon`, `1h30m ago`, `an hour ago`. With age and height in
 the profile, body water comes from the Watson formula instead of the fixed
-Widmark factor. The profile's drinker level (light, moderate or heavy, with a
-guide to standard drinks a week by sex; unset means moderate) picks the
-elimination rate: slow, typical or fast. Every number follows it, and also gives
+Widmark factor. The profile's drinker level (light, moderate, heavy or very
+heavy, with a guide to standard drinks a week by sex; unset means moderate)
+picks the elimination rate: slow, typical, fast or very fast. Very heavy is the
+same weekly drinking as heavy with nothing slowing elimination down (no liver,
+thyroid or nutrition problem), so it clears fastest and gives the earliest times
+of any level; bac.py says what the research does and doesn't support about it.
+Every number follows it, and also gives
 the lighter levels' later times and higher BACs, never the heavier ones'. The
 chart draws your level's line bold and the others faint. The profile's
 Lines checkboxes (switches on the phone) hide other levels' lines from the chart

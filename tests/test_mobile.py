@@ -101,7 +101,7 @@ class MobileTest(unittest.TestCase):
         self.add("Test Lager", unit="pint (568 ml)", when="1h ago")
         self.assertIn("as a heavy drinker", flat(app.tonight.details.text))
         self.assertEqual(flat(app.tonight.legend.text),
-                         "Bold line: you, a heavy drinker. Faint: light and moderate above.")
+                         "Bold line: you, a heavy drinker. Faint: light and moderate above, very heavy below.")
 
     def test_lines_are_hidden_from_the_profile_except_your_own(self):
         app = self.start({"profile": {**PROFILE, "drinker": "heavy"}})
@@ -116,7 +116,8 @@ class MobileTest(unittest.TestCase):
         self.run_async(profile.save(None))
         self.assertEqual(self.saved()["chart_hidden"], ["light"])
         self.assertLess(t.span[1], long_end)
-        self.assertEqual(flat(t.legend.text), "Bold line: you, a heavy drinker. Faint: moderate above.")
+        self.assertEqual(flat(t.legend.text),
+                         "Bold line: you, a heavy drinker. Faint: moderate above, very heavy below.")
         app.refresh()  # the minute tick leaves the form alone
         self.assertFalse(switches["light"].value)
 
@@ -428,7 +429,8 @@ class MobileTest(unittest.TestCase):
         with mock.patch.object(t.chart, "stroke", wraps=t.chart.stroke) as stroke:
             t.resized(t.chart, 360, 200)
         lines = [c for c in stroke.call_args_list if c.kwargs.get("line_width") in (1.5, 2.5)]
-        self.assertEqual(lines, [mock.call(color=mobile.FAINT, line_width=1.5)] * 2
+        faint = len(logbook.DRINKER_LEVELS) - 1  # every level but your own
+        self.assertEqual(lines, [mock.call(color=mobile.FAINT, line_width=1.5)] * faint
                          + [mock.call(color=mobile.BLUE, line_width=2.5)])
         self.assertTrue(t.chart.root_state.drawing_actions)
 
