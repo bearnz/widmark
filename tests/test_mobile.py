@@ -148,7 +148,7 @@ class MobileTest(unittest.TestCase):
         self.assertEqual(app.tonight.legal.text.replace("\n", " "), s.legal_text)
         self.assertIn("Roadside", app.tonight.roadside_on.text)
         self.assertNotEqual(app.tonight.stop_headline.style.display, "none")
-        self.assertEqual(app.tonight.chart.style.display, "pack")
+        self.assertEqual(app.tonight.chart_tile.style.display, "pack")
         self.assertEqual(len(app.tonight.log_box.children), 1)
 
     def test_a_listed_drink_starts_on_the_default_serve_which_can_be_set(self):
@@ -394,9 +394,9 @@ class MobileTest(unittest.TestCase):
     def test_the_chart_slider_follows_now_until_a_time_is_picked(self):
         app = self.start({"profile": PROFILE})
         t = app.tonight
-        self.assertEqual(t.probe_box.style.display, "none")  # no drinks, no chart
+        self.assertEqual(t.chart_tile.style.display, "none")  # no drinks, no chart
         self.add("Test Lager", unit="pint (568 ml)", when="1h ago")
-        self.assertEqual(t.probe_box.style.display, "pack")
+        self.assertEqual(t.chart_tile.style.display, "pack")
         s = logbook.summarise(PROFILE, self.saved()["log"], NOW)
         self.assertEqual(flat(t.probe_label.text), flat(logbook.at_time(s.series, NOW)[1]))
         self.assertEqual(t.marked, NOW)
@@ -446,7 +446,7 @@ class MobileTest(unittest.TestCase):
         t.slider.value = 0.5
         t.remove(app.data["log"][0])
         self.assertIsNone(t.probe)
-        self.assertEqual(t.probe_box.style.display, "none")  # no drinks, no chart
+        self.assertEqual(t.chart_tile.style.display, "none")  # no drinks, no chart
 
     def test_favourites_list_first_and_long_lists_are_cut_short(self):
         many = CATALOGUE + [{"name": f"Lager {i}", "type": "beer", "abv": 4.0, "pour": False,

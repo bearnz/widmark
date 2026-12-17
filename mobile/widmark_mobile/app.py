@@ -26,7 +26,10 @@ BOLD, TITLE = 1.15, 1.8  # how much wider bold and title (16) characters are
 LIST_TITLE, LIST_INDENT = 1.6, 90  # a drink list title's characters, and the room the list keeps left of it
 MAX_LISTED = 60  # drinks listed at once: building a long list is slow on a phone
 TICK_SECONDS = 30
+TILE_BG, TILE_PAD = "#8a8a8a1f", 10  # a tile's fill, and the margin standing in for its padding
+TILE_WRAP = 32 + 2 * TILE_PAD  # text inside a tile wraps narrower by that margin on either side
 CHART_LEFT, CHART_RIGHT = 34, 22  # the chart's room either side of its time axis
+LABEL_PX = 34  # the room a "00:00" label needs on the time axis, at font size 9
 SLIDER_INSET = 22  # how far in from its sides a Material slider's thumb travels (measured on the phone)
 ROADSIDE_NOTE = "NZ law as of October 2026, for a first offence. Not legal advice."
 DISCLAIMER = "Estimate only. Individual BAC varies widely; don't drive on these numbers."
@@ -47,6 +50,17 @@ def paint(label, colour):
 
 def show(widget, visible):
     widget.style.display = "pack" if visible else "none"
+
+
+def tile(*children):
+    """A tinted card holding children in a column.
+
+    Toga 0.6 has no padding, border or corner radius, so a tile is a filled Box and its padding
+    is a margin on the column inside it. The fill is grey at 12%, which darkens a light theme and
+    lightens a dark one, so the app still needn't know which it's on (see SHADES).
+    """
+    return toga.Box(direction="column", background_color=TILE_BG, children=[
+        toga.Box(direction="column", gap=6, margin=TILE_PAD, children=list(children))])
 
 
 def keep_drags(widget):
@@ -174,10 +188,11 @@ class Widmark(toga.App):
             await asyncio.sleep(TICK_SECONDS)
             self.refresh()
 
-    def wrap(self, text, scale=1.0):
+    def wrap(self, text, scale=1.0, margin=32):
         """text with its lines wrapped to the window's width (Android labels don't wrap). scale
-        is how much wider than plain label text its characters are: BOLD, or TITLE."""
-        chars = self.fits(scale)
+        is how much wider than plain label text its characters are: BOLD, or TITLE. margin is the
+        room taken either side of it: TILE_WRAP for text inside a tile."""
+        chars = self.fits(scale, margin)
         return "\n".join(textwrap.fill(line, chars) if line else "" for line in text.split("\n"))
 
     def fits(self, scale=1.0, margin=32):
@@ -279,13 +294,23 @@ class Tonight:
         self.log_box = toga.Box(direction="column", gap=10)
         self.clear_button = toga.Button("Clear all", on_press=self.clear_all)
         self.logged = None  # the log and width the rows were built for, to rebuild them only when one changes
-        body = toga.Box(direction="column", margin=12, gap=6, children=[
-            self.headline, self.legal, self.details, self.roadside_on, self.stop_headline,
-            self.stop_details, self.chart, self.probe_box, self.disclaimer,
-            toga.Button("Add a drink", on_press=lambda w: app.picker.open(), margin_top=8),
-            toga.Label("Last 24 hours", font_weight="bold", margin_top=8), self.log_box, self.clear_button,
+        # One tile per thing you'd look for: where you are, the session's numbers, the law, the
+        # shape of the night, what you drank. The chart's tile goes once there's nothing to plot.
+        self.chart_tile = tile(self.chart, self.probe_box)
+        body = toga.Box(direction="column", margin=12, gap=10, children=[
+            tile(self.headline, self.legal),
+            tile(self.details),
+            tile(self.roadside_on, self.stop_headline, self.stop_details),
+            self.chart_tile,
+            self.disclaimer,
+            toga.Button("Add a drink", on_press=lambda w: app.picker.open()),
+            tile(toga.Label("Last 24 hours", font_weight="bold"), self.log_box, self.clear_button),
         ])
         self.root = toga.ScrollContainer(content=body, horizontal=False)
+
+    def wrap(self, text, scale=1.0):
+        """Wrap for a label inside a tile: all of this tab's text but the disclaimer."""
+        return self.app.wrap(text, scale, TILE_WRAP)
 
     def refresh(self):
         app, data = self.app, self.app.data
@@ -294,20 +319,19 @@ class Tonight:
         s = logbook.summarise(data["profile"], log, now)
         self.headline.text = s.headline
         paint(self.headline, s.colour)
-        self.legal.text = app.wrap(s.legal_text, BOLD)
+        self.legal.text = self.wrap(s.legal_text, BOLD)
         paint(self.legal, s.legal_colour)
         show(self.legal, bool(s.legal_text))
-        self.details.text = app.wrap(s.details)
+        self.details.text = self.wrap(s.details)
         self.disclaimer.text = app.wrap(DISCLAIMER)
         self.show_roadside(self.stop_headline, self.stop_details, s.roadside_bac, note=[ROADSIDE_NOTE])
         self.plotted = (s.series, now, s.legal_time) if s.series else None
-        show(self.chart, self.plotted is not None)
-        show(self.probe_box, self.plotted is not None)
+        show(self.chart_tile, self.plotted is not None)
         if s.series:
             self.series, self.now = s.series, now
             hidden = data["chart_hidden"]
             self.span = logbook.chart_span(s.series, now, hidden)
-            self.legend.text = app.wrap(logbook.chart_legend(s.series, hidden))
+            self.legend.text = self.wrap(logbook.chart_legend(s.series, hidden))
             if self.probe is not None and not self.span[0] <= self.probe <= self.span[1]:
                 self.probe = None  # the drinks changed and the picked time is off the chart
             self.place_slider()
@@ -327,9 +351,9 @@ class Tonight:
         show(details, on)
         if on:
             stop = roadside.check(bac_percent, self.app.data["profile"].get("age"))
-            headline.text = self.app.wrap(prefix + stop.headline, BOLD)
+            headline.text = self.wrap(prefix + stop.headline, BOLD)
             paint(headline, LEVEL[stop.level])
-            details.text = self.app.wrap("\n".join(stop.details + list(note)))
+            details.text = self.wrap("\n".join(stop.details + list(note)))
             show(details, bool(details.text))
 
     def place_slider(self):
@@ -356,7 +380,7 @@ class Tonight:
         check above already covers now, so a picked time gets its own."""
         t = self.marked = self.probe or self.now
         b, text = logbook.at_time(self.series, t)
-        self.probe_label.text = self.app.wrap(text, BOLD)
+        self.probe_label.text = self.wrap(text, BOLD)
         paint(self.probe_label, logbook.bac_colour(b))
         self.probe_reset.enabled = self.probe is not None
         self.show_roadside(self.probe_stop_headline, self.probe_stop_details,
@@ -377,7 +401,7 @@ class Tonight:
             if entry["count"] > 1:
                 when += f" · {entry['count']} drinks"
             self.log_box.add(toga.Box(direction="column", children=[
-                toga.Label(self.app.wrap(logbook.describe(entry))),
+                toga.Label(self.wrap(logbook.describe(entry))),
                 toga.Label(when, color=GREY),
                 toga.Box(direction="row", gap=8, children=[
                     toga.Button("Edit", on_press=lambda w, e=entry: self.edit(e)),
@@ -463,8 +487,14 @@ class Tonight:
             if th < ymax:
                 line(left, y(th), right, y(th), SHADES[colour], dash=[4, 3])
                 text(f"{th:.2f}", 2, y(th), SHADES[colour])
-        step = bac.MINUTE * 60 * (1 if span <= 12 * 3600 else 2)
+        # Space the hours by how much room a label actually has: a long night on a narrow canvas
+        # ran them into each other. Ticks land on multiples of the step, so they read off midnight.
+        per_hour = (right - left) / max(span / 3600, 1)
+        hours = next((s for s in (1, 2, 3, 6, 12) if per_hour * s >= LABEL_PX), 24)
+        step = bac.MINUTE * 60 * hours
         tick = t0.replace(minute=0, second=0, microsecond=0) + bac.MINUTE * 60
+        while tick.hour % hours:
+            tick += bac.MINUTE * 60
         while tick < t1:
             line(x(tick), bottom, x(tick), bottom + 4, GREY)
             text(tick.astimezone().strftime("%H:%M"), x(tick) - 14, bottom + 6, GREY, Baseline.TOP)
