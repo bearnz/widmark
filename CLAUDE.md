@@ -22,8 +22,9 @@ guide to standard drinks a week by sex; unset means moderate) picks the
 elimination rate: slow, typical or fast. Every number follows it, and also gives
 the lighter levels' later times and higher BACs, never the heavier ones'. The
 chart draws your level's line bold and the others faint. The Lines checkboxes
-under it (switches on the phone) hide other levels' lines from the chart only,
-saved as `chart_hidden` in state.json; your own level's line can't be hidden.
+under it hide other levels' lines from the chart only, saved as `chart_hidden` in
+state.json; your own level's line can't be hidden. On the phone they're switches
+on the Profile tab, saved with Save profile.
 
 Pick a drink, then how it was served: one of its units (can/bottle, handle,
 pint, glass, bottle...) or any other amount in ml. Every beer and cider also
