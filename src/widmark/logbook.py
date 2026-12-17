@@ -79,7 +79,8 @@ def load_state(path=STATE):
     return {"profile": data.get("profile", {}), "log": log, "plan": data.get("plan", []),
             "favourites": data.get("favourites", []),
             "roadside_check": data.get("roadside_check", data.get("cop_stop", True)),  # its name before Widmark
-            "default_serves": data.get("default_serves", {}), "default_pour": data.get("default_pour")}
+            "default_serves": data.get("default_serves", {}), "default_pour": data.get("default_pour"),
+            "chart_hidden": [k for k in data.get("chart_hidden", []) if k in DRINKER_LEVELS]}
 
 
 def move_old_state(old=OLD_STATE, new=STATE):
@@ -221,11 +222,22 @@ def bac_colour(b):
     return RED if b >= 0.08 else ORANGE if b >= 0.05 else ""
 
 
-def chart_span(estimate, now):
-    """(start, end) of the chart: from the first drink until the lightest drinker's curve, the
-    slowest, is back to zero, or until now if that's later."""
-    slowest = estimate.lightest
-    return slowest[0][0], max(slowest[-1][0], now)
+def chart_levels(estimate, hidden=()):
+    """The drinker levels whose lines the chart draws, lightest first: yours always, and the
+    others unless hidden (the state's chart_hidden)."""
+    return [k for k in estimate.by_level if k == estimate.level or k not in hidden]
+
+
+def chart_span(estimate, now, hidden=()):
+    """(start, end) of the chart: from the first drink until the slowest line drawn is back to
+    zero, or until now if that's later."""
+    end = max(estimate.by_level[k][-1][0] for k in chart_levels(estimate, hidden))
+    return estimate.own[0][0], max(end, now)
+
+
+def chart_top(estimate, hidden=()):
+    """The BAC at the top of the chart: room above the highest line drawn, and at least 0.1%."""
+    return max(0.1, max(b for k in chart_levels(estimate, hidden) for _, b in estimate.by_level[k]) * 1.15)
 
 
 def chart_line(series):
@@ -233,12 +245,12 @@ def chart_line(series):
     return series[::5] + [series[-1]]
 
 
-def chart_legend(estimate):
-    """What the chart's lines are: yours bold, the other drinker levels faint."""
-    levels = list(estimate.by_level)
+def chart_legend(estimate, hidden=()):
+    """What the chart's lines are: yours bold, the other drinker levels drawn faint."""
+    levels = chart_levels(estimate, hidden)
     i = levels.index(estimate.level)
     faint = [f"{' and '.join(ks)} {where}" for ks, where in ((levels[:i], "above"), (levels[i + 1:], "below")) if ks]
-    return f"Bold line: you, a {estimate.level} drinker. Faint: {', '.join(faint)}."
+    return f"Bold line: you, a {estimate.level} drinker." + (f" Faint: {', '.join(faint)}." if faint else "")
 
 
 def at_time(estimate, t):

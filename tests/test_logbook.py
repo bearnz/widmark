@@ -30,7 +30,7 @@ class StateTest(unittest.TestCase):
     def test_missing_file_gives_empty_state(self):
         self.assertEqual(logbook.load_state(self.path), {"profile": {}, "log": [], "plan": [], "favourites": [],
                                                      "roadside_check": True, "default_serves": {},
-                                                     "default_pour": None})
+                                                     "default_pour": None, "chart_hidden": []})
 
     def test_reads_the_roadside_check_setting_saved_before_the_rename(self):
         logbook.save_state({"cop_stop": False}, self.path)
@@ -49,9 +49,14 @@ class StateTest(unittest.TestCase):
     def test_round_trip(self):
         data = {"profile": {"sex": "female", "weight": 60}, "log": [{"time": "2026-10-25T21:00:00", "food": True}],
                 "plan": [], "favourites": ["Lion Red"], "roadside_check": False,
-                "default_serves": {"beer": 440}, "default_pour": {"ml": 30, "mixer": 200}}
+                "default_serves": {"beer": 440}, "default_pour": {"ml": 30, "mixer": 200},
+                "chart_hidden": ["light"]}
         logbook.save_state(data, self.path)
         self.assertEqual(logbook.load_state(self.path), data)
+
+    def test_unknown_hidden_chart_lines_are_dropped(self):
+        logbook.save_state({"chart_hidden": ["heavy", "extreme", "light"]}, self.path)
+        self.assertEqual(logbook.load_state(self.path)["chart_hidden"], ["heavy", "light"])
 
     def test_old_whole_log_meal_setting_moves_onto_each_drink(self):
         logbook.save_state({"log": [{"time": "2026-10-25T21:00:00"}, {"time": "2026-10-25T22:00:00", "food": False}],
@@ -212,6 +217,22 @@ class DrinkerLevelTest(unittest.TestCase):
                          "Bold line: you, a moderate drinker. Faint: light above, heavy below.")
         est.level = "heavy"
         self.assertEqual(logbook.chart_legend(est), "Bold line: you, a heavy drinker. Faint: light and moderate above.")
+        self.assertEqual(logbook.chart_legend(est, ["light"]), "Bold line: you, a heavy drinker. Faint: moderate above.")
+        self.assertEqual(logbook.chart_legend(est, ["light", "moderate"]), "Bold line: you, a heavy drinker.")
+
+    def test_hidden_lines_leave_the_chart_but_yours_never_does(self):
+        est = LegalToDriveTest().estimate(60, "heavy")
+        self.assertEqual(logbook.chart_levels(est), ["light", "moderate", "heavy"])
+        self.assertEqual(logbook.chart_levels(est, ["light"]), ["moderate", "heavy"])
+        self.assertEqual(logbook.chart_levels(est, ["light", "moderate", "heavy"]), ["heavy"])
+        now = est.own[0][0]
+        # The chart ends where the slowest line drawn is back to zero, and is as tall as the highest.
+        self.assertEqual(logbook.chart_span(est, now)[1], est.by_level["light"][-1][0])
+        self.assertEqual(logbook.chart_span(est, now, ["light"])[1], est.by_level["moderate"][-1][0])
+        self.assertEqual(logbook.chart_span(est, now, ["light", "moderate"])[1], est.own[-1][0])
+        peak = {k: max(b for _, b in s) for k, s in est.by_level.items()}
+        self.assertAlmostEqual(logbook.chart_top(est), max(0.1, peak["light"] * 1.15))
+        self.assertAlmostEqual(logbook.chart_top(est, ["light", "moderate"]), max(0.1, peak["heavy"] * 1.15))
 
 
 LAGER = {"name": "Test Lager", "type": "beer", "abv": 5.0, "pour": False,
