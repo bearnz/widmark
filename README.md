@@ -9,7 +9,7 @@ given reading.
 > **Estimate only.** Individual BAC varies widely. Never use this to decide whether
 > you're fit to drive.
 
-![The Widmark desktop app partway through an evening: a live BAC estimate, the time it's legal to drive again, the roadside check and a chart of BAC over time](docs/screenshot.png)
+![The Widmark desktop app partway through an evening: a live BAC estimate, the time it's legal to drive again, the roadside check and a chart of BAC over time, with the drinker level's line bold over the other levels'](docs/screenshot.png)
 
 ## Features
 
