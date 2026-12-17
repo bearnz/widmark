@@ -82,10 +82,26 @@ class MobileTest(unittest.TestCase):
         app.profile.weight.value = 80
         app.profile.age.value = 35
         self.run_async(app.profile.save(None))
-        self.assertEqual(self.saved()["profile"], {"sex": "male", "age": 35.0, "weight": 80.0, "height": None})
+        self.assertEqual(self.saved()["profile"], {"sex": "male", "age": 35.0, "weight": 80.0, "height": None,
+                                                 "drinker": "moderate"})
         self.assertEqual(app.tabs.current_tab.text, "Tonight")
         self.assertEqual(app.tonight.headline.text, "0.000%")
         self.assertIn("default for sex", app.profile.r_label.text)
+
+    def test_drinker_level_is_saved_and_guided_by_sex(self):
+        app = self.start()
+        self.assertEqual(app.profile.drinker.value, "moderate")
+        self.assertIn("low-risk limit for men", flat(app.profile.drinker_guide.text))
+        app.profile.sex.value = "female"
+        self.assertIn("moderate 5 to 10 (NZ's low-risk limit for women)", flat(app.profile.drinker_guide.text))
+        app.profile.weight.value = 60
+        app.profile.drinker.value = "heavy"
+        self.run_async(app.profile.save(None))
+        self.assertEqual(self.saved()["profile"]["drinker"], "heavy")
+        self.add("Test Lager", unit="pint (568 ml)", when="1h ago")
+        self.assertIn("as a heavy drinker", flat(app.tonight.details.text))
+        self.assertEqual(flat(app.tonight.legend.text),
+                         "Bold line: you, a heavy drinker. Faint: light and moderate above.")
 
     def test_a_bad_profile_is_explained_and_not_saved(self):
         app = self.start()
@@ -377,15 +393,17 @@ class MobileTest(unittest.TestCase):
         self.assertEqual((t.probe, t.marked), (None, NOW))
         self.assertFalse(t.probe_reset.enabled)
 
-    def test_the_chart_shades_the_fast_to_slow_range(self):
+    def test_the_chart_draws_your_level_bold_and_the_others_faint(self):
         app = self.start({"profile": PROFILE})
         self.add("Test Lager", unit="pint (568 ml)", when="1h ago")
         t = app.tonight
         s = logbook.summarise(PROFILE, self.saved()["log"], NOW)
-        self.assertEqual(t.span, logbook.chart_span(s.series, NOW))  # until the slow curve is back to zero
-        with mock.patch.object(t.chart, "fill", wraps=t.chart.fill) as fill:
+        self.assertEqual(t.span, logbook.chart_span(s.series, NOW))  # until the light drinker is back to zero
+        with mock.patch.object(t.chart, "stroke", wraps=t.chart.stroke) as stroke:
             t.resized(t.chart, 360, 200)
-        self.assertIn(mock.call(color=mobile.BAND), fill.call_args_list)
+        lines = [c for c in stroke.call_args_list if c.kwargs.get("line_width") in (1.5, 2.5)]
+        self.assertEqual(lines, [mock.call(color=mobile.FAINT, line_width=1.5)] * 2
+                         + [mock.call(color=mobile.BLUE, line_width=2.5)])
         self.assertTrue(t.chart.root_state.drawing_actions)
 
     def test_a_picked_time_off_the_chart_goes_back_to_now(self):

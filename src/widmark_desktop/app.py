@@ -13,8 +13,8 @@ from tkinter import messagebox, simpledialog, ttk
 from widmark import bac, roadside
 from widmark_desktop import build_drinks, phone, publish
 from widmark.logbook import (CATALOGUE, CUSTOM_RE, DEFAULT_SERVE_TYPES, GREEN, MAX_QTY, ORANGE, OTHER, RED,
-                     STATE, TYPES, NoAbv, NothingPicked, StateError, amount, at_time, bac_colour, chart_band,
-                     chart_line, chart_span, check_profile,
+                     STATE, TYPES, NoAbv, NothingPicked, StateError, amount, at_time, bac_colour, chart_legend,
+                     chart_line, chart_span, check_profile, DRINKER_LEVELS, drinker_guide, drinker_level,
                      body_water, describe, entry_grams, entry_time, first_serve, format_duration,
                      fmt_num, load_catalogue, load_state, make_entry, matching_drinks, move_old_state,
                      optional_abv, recent, save_state, suggested_over, summarise, unit_text)
@@ -22,7 +22,7 @@ from widmark.logbook import (CATALOGUE, CUSTOM_RE, DEFAULT_SERVE_TYPES, GREEN, M
 HINT = "#666"
 EDITED = "#b8860b"  # dark yellow: a drink added or edited here and not yet committed
 PROBE = "#7b3fa0"  # the chart's slider marker
-BAND = "#d6e4f5"  # the chart's fast-to-slow elimination range
+LINE, FAINT = "#2c6fbb", "#b3cbe8"  # the chart's line for your drinker level, and the other levels'
 SEARCH_HINT = "Search, or type a custom drink like 500ml 6%"
 NOT_LISTED_HINT = "Not listed? Add to list… saves it for next time"
 
@@ -137,11 +137,14 @@ class App(tk.Tk):
         self.age = tk.StringVar(value=fmt_num(p.get("age")))
         self.weight = tk.StringVar(value=fmt_num(p.get("weight")))
         self.height = tk.StringVar(value=fmt_num(p.get("height")))
+        self.drinker = tk.StringVar(value=drinker_level(p))
         rows = [
             ("Sex", ttk.Combobox(box, textvariable=self.sex, values=list(bac.WIDMARK_R), state="readonly", width=8)),
             ("Age", ttk.Entry(box, textvariable=self.age, width=6)),
             ("Weight (kg)", ttk.Entry(box, textvariable=self.weight, width=6)),
             ("Height (cm)", ttk.Entry(box, textvariable=self.height, width=6)),
+            ("Drinker", ttk.Combobox(box, textvariable=self.drinker, values=list(DRINKER_LEVELS),
+                                     state="readonly", width=9)),
         ]
         for i, (label, widget) in enumerate(rows):
             ttk.Label(box, text=label).grid(row=0, column=2 * i, sticky="w", padx=(12 if i else 0, 4))
@@ -149,6 +152,14 @@ class App(tk.Tk):
         ttk.Button(box, text="Save profile", command=self.save_profile).grid(row=0, column=2 * len(rows), padx=(12, 0))
         self.r_label = ttk.Label(box, foreground=HINT)
         self.r_label.grid(row=1, column=0, columnspan=2 * len(rows) + 1, sticky="w", pady=(4, 0))
+        self.drinker_guide = ttk.Label(box, foreground=HINT, wraplength=760, justify="left")
+        self.drinker_guide.grid(row=2, column=0, columnspan=2 * len(rows) + 1, sticky="w", pady=(2, 0))
+        self.sex.trace_add("write", lambda *a: self._show_drinker_guide())
+        self._show_drinker_guide()
+
+    def _show_drinker_guide(self):
+        """The weekly drinks guide for the drinker level, for the sex picked in the form."""
+        self.drinker_guide["text"] = "Drinker level: " + drinker_guide(self.sex.get())
 
     def destroy(self):
         super().destroy()
@@ -156,7 +167,8 @@ class App(tk.Tk):
 
     def save_profile(self):
         try:
-            self.data["profile"] = check_profile(self.sex.get(), self.age.get(), self.weight.get(), self.height.get())
+            self.data["profile"] = check_profile(self.sex.get(), self.age.get(), self.weight.get(), self.height.get(),
+                                                 self.drinker.get())
         except ValueError as e:
             messagebox.showerror("Profile", str(e), parent=self)
             return
@@ -485,6 +497,8 @@ class Session(ttk.Frame):
         self.probe_row = ttk.Frame(box)
         self.probe_scale = ttk.Scale(self.probe_row, orient="horizontal", command=self._probe_moved)
         self.probe_scale.pack(anchor="w")
+        self.legend_label = ttk.Label(self.probe_row, foreground=HINT)
+        self.legend_label.pack(anchor="w")
         line = ttk.Frame(self.probe_row)
         line.pack(anchor="w")
         self.probe_label = ttk.Label(line, font=("Segoe UI", 10, "bold"))
@@ -854,6 +868,7 @@ class Session(ttk.Frame):
         if s.series is None:
             return
         self.draw_chart(s.series, now, s.legal_time)
+        self.legend_label["text"] = chart_legend(s.series)
         self._estimate = s.series
         t0, t1 = self._chart[:2]
         if self.probe is not None and not t0 <= self.probe <= t1:
@@ -918,14 +933,14 @@ class Session(ttk.Frame):
         if details["text"]:
             details.pack(anchor="w")
 
-    def draw_chart(self, series, now, legal=None):
-        """series is a Summary's (typical, slow, fast): the typical line over the fast-slow band."""
+    def draw_chart(self, estimate, now, legal=None):
+        """The estimate at your drinker level bold, over the other levels' faint lines."""
         c = self.chart
         w, h = int(c["width"]), int(c["height"])
         left, right, top, bottom = 44, w - 12, 12, h - 22
-        t0, t1 = chart_span(series, now)
+        t0, t1 = chart_span(estimate, now)
         span = (t1 - t0).total_seconds() or 1
-        ymax = max(0.1, max(b for _, b in series[1]) * 1.15)  # slow elimination peaks highest
+        ymax = max(0.1, max(b for _, b in estimate.lightest) * 1.15)  # the lightest drinker peaks highest
 
         def x(t):
             return left + (t - t0).total_seconds() / span * (right - left)
@@ -934,7 +949,12 @@ class Session(ttk.Frame):
             return bottom - b / ymax * (bottom - top)
 
         small = ("Segoe UI", 8)
-        c.create_polygon(*[v for t, b in chart_band(series) for v in (x(t), y(b))], fill=BAND, outline="")
+        def plot(series, colour, width):
+            c.create_line(*[v for t, b in chart_line(series) for v in (x(t), y(b))], fill=colour, width=width)
+
+        for level, series in estimate.by_level.items():
+            if level != estimate.level:
+                plot(series, FAINT, 1.5)
         c.create_line(left, bottom, right, bottom, fill="#999")
         c.create_line(left, top, left, bottom, fill="#999")
         c.create_text(left - 4, bottom, text="0", anchor="e", font=small, fill=HINT)
@@ -948,7 +968,7 @@ class Session(ttk.Frame):
             c.create_line(x(tick), bottom, x(tick), bottom + 4, fill="#999")
             c.create_text(x(tick), bottom + 6, text=tick.astimezone().strftime("%H:%M"), anchor="n", font=small, fill=HINT)
             tick += step
-        c.create_line(*[v for t, b in chart_line(series[0]) for v in (x(t), y(b))], fill="#2c6fbb", width=2)
+        plot(estimate.own, LINE, 2.5)
         if legal and t0 <= legal <= t1:
             c.create_line(x(legal), top, x(legal), bottom, fill=GREEN, dash=(2, 2))
             c.create_text(x(legal) + 3, top + 12, text="legal to drive", anchor="nw", font=small, fill=GREEN)

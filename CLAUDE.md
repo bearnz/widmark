@@ -17,7 +17,11 @@ Your profile, the last 24 hours of drinks and your plan are saved to
 time, so two can't overwrite each other's drinks. Times can be rough: `now`,
 `9pm`, `~21:30`, `noon`, `1h30m ago`, `an hour ago`. With age and height in
 the profile, body water comes from the Watson formula instead of the fixed
-Widmark factor.
+Widmark factor. The profile's drinker level (light, moderate or heavy, with a
+guide to standard drinks a week by sex; unset means moderate) picks the
+elimination rate: slow, typical or fast. Every number follows it, and also gives
+the lighter levels' later times and higher BACs, never the heavier ones'. The
+chart draws your level's line bold and the others faint.
 
 Pick a drink, then how it was served: one of its units (can/bottle, handle,
 pint, glass, bottle...) or any other amount in ml. Every beer and cider also
@@ -62,8 +66,8 @@ you've had; Plan a session is drinks you mean to have, at times like `9pm`,
 mix: a plan doesn't add to your BAC now, and tonight's drinks don't join the
 plan. Edit selected loads a drink back into the form to change it; edited drinks
 keep the ABV they were logged with. Both tabs say when you'd be legal to drive
-again: back under the 0.05% adult limit (zero under 20) at the typical
-elimination rate, with the later time for a slow one, and how long until each:
+again: back under the 0.05% adult limit (zero under 20) at your drinker
+level's elimination rate, with the later times for lighter drinkers, and how long until each:
 from now on the Current session tab, from the first drink on a plan.
 
 The drink list (`src/widmark/drinks.json`) is generated from `data/abv_sources.csv`: one row
