@@ -103,23 +103,31 @@ class MobileTest(unittest.TestCase):
         self.assertEqual(flat(app.tonight.legend.text),
                          "Bold line: you, a heavy drinker. Faint: light and moderate above.")
 
-    def test_lines_can_be_hidden_except_your_own(self):
+    def test_lines_are_hidden_from_the_profile_except_your_own(self):
         app = self.start({"profile": {**PROFILE, "drinker": "heavy"}})
         self.add("Test Lager", unit="pint (568 ml)", when="1h ago")
-        t = app.tonight
-        switches = t.line_switches
+        t, profile = app.tonight, app.profile
+        switches = profile.line_switches
         self.assertFalse(switches["heavy"].enabled)
         self.assertTrue(switches["light"].enabled and switches["light"].value)
         long_end = t.span[1]
-        switches["light"].value = False  # as if tapped
+        switches["light"].value = False
+        self.assertEqual(self.saved()["chart_hidden"], [])  # nothing changes until the profile is saved
+        self.run_async(profile.save(None))
         self.assertEqual(self.saved()["chart_hidden"], ["light"])
         self.assertLess(t.span[1], long_end)
         self.assertEqual(flat(t.legend.text), "Bold line: you, a heavy drinker. Faint: moderate above.")
-        app.refresh()  # refreshing sets the switches without counting it as a tap
-        self.assertEqual(self.saved()["chart_hidden"], ["light"])
+        app.refresh()  # the minute tick leaves the form alone
         self.assertFalse(switches["light"].value)
-        switches["light"].value = True
-        self.assertEqual(self.saved()["chart_hidden"], [])
+
+        profile.drinker.value = "light"  # picking a level locks its line on
+        self.assertTrue(switches["light"].value)
+        self.assertFalse(switches["light"].enabled)
+        self.assertTrue(switches["heavy"].enabled and switches["heavy"].value)
+        profile.drinker.value = "heavy"  # and a line that's no longer yours goes back to its saved setting
+        self.assertFalse(switches["light"].value)
+        self.assertTrue(switches["light"].enabled)
+        self.assertNotIn("Lines", flat(" ".join(getattr(w, "text", "") for w in t.probe_box.children)))  # moved to Profile
 
     def test_a_bad_profile_is_explained_and_not_saved(self):
         app = self.start()

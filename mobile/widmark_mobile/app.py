@@ -269,20 +269,12 @@ class Tonight:
                                   margin_left=CHART_LEFT - SLIDER_INSET, margin_right=CHART_RIGHT - SLIDER_INSET)
         keep_drags(self.slider)
         self.legend = toga.Label("", color=GREY)
-        # Which drinker levels' lines to draw; your own level's is always drawn.
-        self.line_switches = {level: toga.Switch(level, value=True, on_change=self.line_changed)
-                              for level in logbook.DRINKER_LEVELS}
-        self.setting_lines = False  # refresh is setting the switches, not a tap
-        # The label goes above the switches: the three of them only just fit across a phone.
-        self.lines = toga.Box(direction="column", children=[
-            toga.Label("Lines on the chart:", color=GREY),
-            toga.Box(direction="row", gap=12, children=list(self.line_switches.values()))])
         self.probe_label = toga.Label("", font_weight="bold")
         self.probe_reset = toga.Button("Back to now", on_press=self.reset_probe)
         self.probe_stop_headline = toga.Label("", font_weight="bold")
         self.probe_stop_details = toga.Label("")
         self.probe_box = toga.Box(direction="column", gap=6, children=[
-            self.slider, self.legend, self.lines, self.probe_label, self.probe_reset, self.probe_stop_headline, self.probe_stop_details])
+            self.slider, self.legend, self.probe_label, self.probe_reset, self.probe_stop_headline, self.probe_stop_details])
         self.disclaimer = toga.Label("", color=GREY)
         self.log_box = toga.Box(direction="column", gap=10)
         self.clear_button = toga.Button("Clear all", on_press=self.clear_all)
@@ -316,12 +308,6 @@ class Tonight:
             hidden = data["chart_hidden"]
             self.span = logbook.chart_span(s.series, now, hidden)
             self.legend.text = app.wrap(logbook.chart_legend(s.series, hidden))
-            self.setting_lines = True  # setting Switch.value fires on_change
-            for level, switch in self.line_switches.items():
-                own = level == s.series.level
-                switch.value = own or level not in hidden
-                switch.enabled = not own
-            self.setting_lines = False
             if self.probe is not None and not self.span[0] <= self.probe <= self.span[1]:
                 self.probe = None  # the drinks changed and the picked time is off the chart
             self.place_slider()
@@ -376,16 +362,6 @@ class Tonight:
         self.show_roadside(self.probe_stop_headline, self.probe_stop_details,
                            b if self.probe is not None else None, prefix=f"Stopped at {bac.fmt(t)}: ")
         self.draw()
-
-    def line_changed(self, switch, **kw):
-        """Show or hide a drinker level's line on the chart, and keep the choice."""
-        if self.setting_lines:
-            return
-        level = switch.text
-        hidden = [k for k in self.app.data["chart_hidden"] if k != level] + ([] if switch.value else [level])
-        self.app.data["chart_hidden"] = [k for k in logbook.DRINKER_LEVELS if k in hidden]
-        self.app.save()
-        self.refresh()
 
     def roadside_changed(self, switch, **kw):
         if switch.value != self.app.data["roadside_check"]:
@@ -509,7 +485,8 @@ class Tonight:
 
 
 class Profile:
-    """The Profile tab: sex, age, weight and height, which the estimate needs."""
+    """The Profile tab: sex, age, weight and height, which the estimate needs, your drinker
+    level, and which levels' lines the chart draws."""
 
     def __init__(self, app):
         self.app = app
@@ -521,13 +498,32 @@ class Profile:
         self.drinker = toga.Selection(items=list(logbook.DRINKER_LEVELS), value=logbook.drinker_level(p))
         self.drinker_guide = toga.Label("", color=GREY)
         self.sex.on_change = lambda w, **kw: self.show_drinker_guide()
+        # Which drinker levels' lines the chart draws, saved with the profile. The level picked
+        # above is always drawn, so its switch stays on and can't be turned off.
+        hidden = app.data["chart_hidden"]
+        self.line_switches = {level: toga.Switch(level, value=level not in hidden) for level in logbook.DRINKER_LEVELS}
+        self.drinker.on_change = lambda w, **kw: self.show_own_line()
+        self.show_own_line()
         self.r_label = toga.Label("", color=GREY)
         self.root = toga.ScrollContainer(horizontal=False, content=toga.Box(direction="column", margin=12, gap=6, children=[
             toga.Label("Sex"), self.sex, toga.Label("Age (optional)"), self.age,
             toga.Label("Weight (kg)"), self.weight, toga.Label("Height in cm (optional)"), self.height,
             toga.Label("Drinker level"), self.drinker, self.drinker_guide,
+            toga.Label("Lines on the chart", margin_top=8),
+            toga.Label("Your own level's line is always drawn.", color=GREY), *self.line_switches.values(),
             toga.Button("Save profile", on_press=self.save, margin_top=8), self.r_label,
         ]))
+
+    def show_own_line(self):
+        """Turn on and lock the switch for the drinker level picked in the form; a switch that was
+        locked goes back to the saved setting."""
+        for level, switch in self.line_switches.items():
+            own = level == self.drinker.value
+            if own:
+                switch.value = True
+            elif not switch.enabled:
+                switch.value = level not in self.app.data["chart_hidden"]
+            switch.enabled = not own
 
     def show_drinker_guide(self):
         """The weekly drinks guide for the drinker level, for the sex picked in the form."""
@@ -552,6 +548,7 @@ class Profile:
             await self.app.tell("Profile", str(e), error=True)
             return
         self.app.data["profile"] = profile
+        self.app.data["chart_hidden"] = [k for k, switch in self.line_switches.items() if not switch.value]
         self.app.save()
         self.app.tabs.current_tab = "Tonight"
 
