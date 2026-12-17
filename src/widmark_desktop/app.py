@@ -156,6 +156,30 @@ class App(tk.Tk):
         self.drinker_guide.grid(row=2, column=0, columnspan=2 * len(rows) + 1, sticky="w", pady=(2, 0))
         self.sex.trace_add("write", lambda *a: self._show_drinker_guide())
         self._show_drinker_guide()
+        # Which drinker levels' lines the charts draw, saved with the profile. The level picked
+        # in Drinker is always drawn, so its box stays ticked and can't be unticked.
+        lines = ttk.Frame(box)
+        lines.grid(row=3, column=0, columnspan=2 * len(rows) + 1, sticky="w", pady=(4, 0))
+        ttk.Label(lines, text="Lines on the chart:").pack(side="left")
+        self.line_shown, self.line_boxes = {}, {}
+        for level in DRINKER_LEVELS:
+            self.line_shown[level] = tk.BooleanVar(value=level not in self.data["chart_hidden"])
+            self.line_boxes[level] = ttk.Checkbutton(lines, text=level, variable=self.line_shown[level])
+            self.line_boxes[level].pack(side="left", padx=(6, 0))
+        ttk.Label(lines, text="(your own level's line is always drawn)", foreground=HINT).pack(side="left", padx=(8, 0))
+        self.drinker.trace_add("write", lambda *a: self._show_own_line())
+        self._show_own_line()
+
+    def _show_own_line(self):
+        """Tick and lock the box for the drinker level picked in the form; a box that was locked
+        goes back to the saved setting."""
+        for level, check in self.line_boxes.items():
+            own = level == self.drinker.get()
+            if own:
+                self.line_shown[level].set(True)
+            elif check.instate(["disabled"]):
+                self.line_shown[level].set(level not in self.data["chart_hidden"])
+            check.state(["disabled"] if own else ["!disabled"])
 
     def _show_drinker_guide(self):
         """The weekly drinks guide for the drinker level, for the sex picked in the form."""
@@ -172,6 +196,7 @@ class App(tk.Tk):
         except ValueError as e:
             messagebox.showerror("Profile", str(e), parent=self)
             return
+        self.data["chart_hidden"] = [k for k, shown in self.line_shown.items() if not shown.get()]
         self.save()
 
     def reload_catalogue(self):
@@ -260,14 +285,6 @@ class App(tk.Tk):
     def _roadside_changed(self):
         self.data["roadside_check"] = self.roadside_on.get()
         self.save()
-
-    def show_line(self, level, shown):
-        """Show or hide a drinker level's line on both tabs' charts, and keep the choice."""
-        hidden = [k for k in self.data["chart_hidden"] if k != level] + ([] if shown else [level])
-        self.data["chart_hidden"] = [k for k in DRINKER_LEVELS if k in hidden]
-        self.save()
-        for s in self.sessions:
-            s.refresh()
 
     def save(self):
         save_state(self.data, self.state_path)
@@ -507,16 +524,6 @@ class Session(ttk.Frame):
         self.probe_scale.pack(anchor="w")
         self.legend_label = ttk.Label(self.probe_row, foreground=HINT)
         self.legend_label.pack(anchor="w")
-        # Which drinker levels' lines to draw; your own level's is always drawn.
-        lines = ttk.Frame(self.probe_row)
-        lines.pack(anchor="w")
-        ttk.Label(lines, text="Lines:", foreground=HINT).pack(side="left")
-        self.line_shown, self.line_boxes = {}, {}
-        for level in DRINKER_LEVELS:
-            var = self.line_shown[level] = tk.BooleanVar(value=True)
-            check = self.line_boxes[level] = ttk.Checkbutton(
-                lines, text=level, variable=var, command=lambda k=level: self.app.show_line(k, self.line_shown[k].get()))
-            check.pack(side="left", padx=(6, 0))
         line = ttk.Frame(self.probe_row)
         line.pack(anchor="w")
         self.probe_label = ttk.Label(line, font=("Segoe UI", 10, "bold"))
@@ -888,10 +895,6 @@ class Session(ttk.Frame):
         hidden = self.app.data["chart_hidden"]
         self.draw_chart(s.series, now, s.legal_time, hidden)
         self.legend_label["text"] = chart_legend(s.series, hidden)
-        for level, box in self.line_boxes.items():
-            own = level == s.series.level
-            self.line_shown[level].set(own or level not in hidden)
-            box.state(["disabled"] if own else ["!disabled"])
         self._estimate = s.series
         t0, t1 = self._chart[:2]
         if self.probe is not None and not t0 <= self.probe <= t1:
