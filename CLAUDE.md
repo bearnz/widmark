@@ -97,8 +97,10 @@ times roll past midnight. `--at` defaults to now; `--food` slows absorption;
 `--chart` prints an hourly timeline. `uv run widmark-bac -h` lists everything.
 
 It uses the Widmark formula with linear absorption and constant elimination.
-The constants (r factors, elimination rates, absorption times, preset sizes)
-are typical values that haven't been checked against a source. It's an
+The elimination rates are checked against Jones's forensic review (cited in
+bac.py; only the abstracts were read); the other constants (r factors,
+absorption times, preset sizes) are typical values that haven't been checked
+against a source. It's an
 estimate only: never use it to decide whether you're fit to drive.
 
 ## Layout
