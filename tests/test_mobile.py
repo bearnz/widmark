@@ -377,6 +377,17 @@ class MobileTest(unittest.TestCase):
         self.assertEqual((t.probe, t.marked), (None, NOW))
         self.assertFalse(t.probe_reset.enabled)
 
+    def test_the_chart_shades_the_fast_to_slow_range(self):
+        app = self.start({"profile": PROFILE})
+        self.add("Test Lager", unit="pint (568 ml)", when="1h ago")
+        t = app.tonight
+        s = logbook.summarise(PROFILE, self.saved()["log"], NOW)
+        self.assertEqual(t.span, logbook.chart_span(s.series, NOW))  # until the slow curve is back to zero
+        with mock.patch.object(t.chart, "fill", wraps=t.chart.fill) as fill:
+            t.resized(t.chart, 360, 200)
+        self.assertIn(mock.call(color=mobile.BAND), fill.call_args_list)
+        self.assertTrue(t.chart.root_state.drawing_actions)
+
     def test_a_picked_time_off_the_chart_goes_back_to_now(self):
         app = self.start({"profile": PROFILE})
         self.add("Test Lager", unit="pint (568 ml)", when="2h ago")

@@ -13,7 +13,8 @@ from tkinter import messagebox, simpledialog, ttk
 from widmark import bac, roadside
 from widmark_desktop import build_drinks, phone, publish
 from widmark.logbook import (CATALOGUE, CUSTOM_RE, DEFAULT_SERVE_TYPES, GREEN, MAX_QTY, ORANGE, OTHER, RED,
-                     STATE, TYPES, NoAbv, NothingPicked, StateError, amount, at_time, bac_colour, check_profile,
+                     STATE, TYPES, NoAbv, NothingPicked, StateError, amount, at_time, bac_colour, chart_band,
+                     chart_line, chart_span, check_profile,
                      body_water, describe, entry_grams, entry_time, first_serve, format_duration,
                      fmt_num, load_catalogue, load_state, make_entry, matching_drinks, move_old_state,
                      optional_abv, recent, save_state, suggested_over, summarise, unit_text)
@@ -21,6 +22,7 @@ from widmark.logbook import (CATALOGUE, CUSTOM_RE, DEFAULT_SERVE_TYPES, GREEN, M
 HINT = "#666"
 EDITED = "#b8860b"  # dark yellow: a drink added or edited here and not yet committed
 PROBE = "#7b3fa0"  # the chart's slider marker
+BAND = "#d6e4f5"  # the chart's fast-to-slow elimination range
 SEARCH_HINT = "Search, or type a custom drink like 500ml 6%"
 NOT_LISTED_HINT = "Not listed? Add to list… saves it for next time"
 
@@ -851,7 +853,7 @@ class Session(ttk.Frame):
         self._show_roadside(s.roadside_bac)
         if s.series is None:
             return
-        self.draw_chart(s.series[0], now, s.legal_time)
+        self.draw_chart(s.series, now, s.legal_time)
         self._estimate = s.series
         t0, t1 = self._chart[:2]
         if self.probe is not None and not t0 <= self.probe <= t1:
@@ -917,12 +919,13 @@ class Session(ttk.Frame):
             details.pack(anchor="w")
 
     def draw_chart(self, series, now, legal=None):
+        """series is a Summary's (typical, slow, fast): the typical line over the fast-slow band."""
         c = self.chart
         w, h = int(c["width"]), int(c["height"])
         left, right, top, bottom = 44, w - 12, 12, h - 22
-        t0, t1 = series[0][0], max(series[-1][0], now)
+        t0, t1 = chart_span(series, now)
         span = (t1 - t0).total_seconds() or 1
-        ymax = max(0.1, max(b for _, b in series) * 1.15)
+        ymax = max(0.1, max(b for _, b in series[1]) * 1.15)  # slow elimination peaks highest
 
         def x(t):
             return left + (t - t0).total_seconds() / span * (right - left)
@@ -931,6 +934,7 @@ class Session(ttk.Frame):
             return bottom - b / ymax * (bottom - top)
 
         small = ("Segoe UI", 8)
+        c.create_polygon(*[v for t, b in chart_band(series) for v in (x(t), y(b))], fill=BAND, outline="")
         c.create_line(left, bottom, right, bottom, fill="#999")
         c.create_line(left, top, left, bottom, fill="#999")
         c.create_text(left - 4, bottom, text="0", anchor="e", font=small, fill=HINT)
@@ -944,8 +948,7 @@ class Session(ttk.Frame):
             c.create_line(x(tick), bottom, x(tick), bottom + 4, fill="#999")
             c.create_text(x(tick), bottom + 6, text=tick.astimezone().strftime("%H:%M"), anchor="n", font=small, fill=HINT)
             tick += step
-        points = series[::5] + [series[-1]]
-        c.create_line(*[v for t, b in points for v in (x(t), y(b))], fill="#2c6fbb", width=2)
+        c.create_line(*[v for t, b in chart_line(series[0]) for v in (x(t), y(b))], fill="#2c6fbb", width=2)
         if legal and t0 <= legal <= t1:
             c.create_line(x(legal), top, x(legal), bottom, fill=GREEN, dash=(2, 2))
             c.create_text(x(legal) + 3, top + 12, text="legal to drive", anchor="nw", font=small, fill=GREEN)

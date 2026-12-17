@@ -298,5 +298,20 @@ class SummariseTest(unittest.TestCase):
         self.assertEqual(text, f"At {bac.fmt(NOW)}: {b:.3f}%  (fast to slow elimination "
                                f"{bac.bac_at(fast, NOW):.3f}-{bac.bac_at(slow, NOW):.3f}%)")
 
+    def test_chart_covers_the_fast_to_slow_range(self):
+        log = [self.pint(NOW - timedelta(minutes=40)), self.pint(NOW - timedelta(minutes=20))]
+        typical, slow, fast = series = logbook.summarise(self.PROFILE, log, NOW).series
+        # Slow elimination is never below fast, so going out along slow and back along fast encloses it.
+        self.assertTrue(all(bac.bac_at(slow, t) >= bac.bac_at(fast, t) for t, _ in slow))
+        t0, t1 = logbook.chart_span(series, NOW)
+        self.assertEqual((t0, t1), (slow[0][0], slow[-1][0]))  # the slow curve is the last back to zero
+        self.assertGreater(t1, typical[-1][0])
+        self.assertEqual(logbook.chart_span(series, t1 + timedelta(hours=1))[1], t1 + timedelta(hours=1))
+        band = logbook.chart_band(series)
+        self.assertEqual((band[0], band[-1]), (slow[0], fast[0]))
+        self.assertIn(slow[-1], band)
+        self.assertIn(fast[-1], band)
+        self.assertEqual(logbook.chart_line(typical)[-1], typical[-1])
+
     def test_colours_follow_the_limits(self):
         self.assertEqual([logbook.bac_colour(b) for b in (0.0, 0.05, 0.08)], ["", logbook.ORANGE, logbook.RED])

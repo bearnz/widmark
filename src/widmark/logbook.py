@@ -166,6 +166,26 @@ def bac_colour(b):
     return RED if b >= 0.08 else ORANGE if b >= 0.05 else ""
 
 
+def chart_span(series, now):
+    """(start, end) of the chart for a Summary's (typical, slow, fast): from the first drink until
+    the slow curve is back to zero, or until now if that's later."""
+    slow = series[1]
+    return slow[0][0], max(slow[-1][0], now)
+
+
+def chart_line(series):
+    """Every fifth minute of a series and its last, enough points to draw it smoothly."""
+    return series[::5] + [series[-1]]
+
+
+def chart_band(series):
+    """Outline of the fast-to-slow elimination range for a Summary's (typical, slow, fast): out
+    along the slow curve and back along the fast one. Slow is never below fast, so it encloses
+    the range."""
+    _, slow, fast = series
+    return chart_line(slow) + chart_line(fast)[::-1]
+
+
 def at_time(series, t):
     """(BAC, text): the estimate at time t on the chart's slider, with the fast-slow range.
     series is a Summary's (typical, slow, fast)."""

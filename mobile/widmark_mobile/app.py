@@ -20,6 +20,7 @@ from widmark import bac, list_edits, logbook, roadside
 SHADES = {logbook.GREEN: "#43a047", logbook.ORANGE: "#fb8c00", logbook.RED: "#e53935"}
 LEVEL = {"clear": logbook.GREEN, "infringement": logbook.ORANGE, "court": logbook.RED}
 GREY, BLUE, PROBE = "#8a8a8a", "#42a5f5", "#ab47bc"  # PROBE: the time picked on the chart's slider
+BAND = "#42a5f540"  # the chart's fast-to-slow elimination range: BLUE at 25% opacity
 CHAR_PX = 6.4  # about how wide a character of label text is, for wrapping long lines (6.0 on the phone)
 BOLD, TITLE = 1.15, 1.8  # how much wider bold and title (16) characters are
 LIST_TITLE, LIST_INDENT = 1.6, 90  # a drink list title's characters, and the room the list keeps left of it
@@ -258,7 +259,7 @@ class Tonight:
         self.stop_details = toga.Label("")
         self.chart = toga.Canvas(height=220, flex=1, on_resize=self.resized)
         self.size = (0, 0)
-        self.plotted = None  # (series, now, legal time) last drawn, to redraw on a resize
+        self.plotted = None  # ((typical, slow, fast), now, legal time) last drawn, to redraw on a resize
         # A slider along the chart's time axis reads off the estimate at any time on it.
         self.probe = None  # the time picked on the slider; None follows now
         self.marked = None  # the time marked on the chart
@@ -298,12 +299,12 @@ class Tonight:
         self.details.text = app.wrap(s.details)
         self.disclaimer.text = app.wrap(DISCLAIMER)
         self.show_roadside(self.stop_headline, self.stop_details, s.roadside_bac, note=[ROADSIDE_NOTE])
-        self.plotted = (s.series[0], now, s.legal_time) if s.series else None
+        self.plotted = (s.series, now, s.legal_time) if s.series else None
         show(self.chart, self.plotted is not None)
         show(self.probe_box, self.plotted is not None)
         if s.series:
             self.series, self.now = s.series, now
-            self.span = (s.series[0][0][0], max(s.series[0][-1][0], now))
+            self.span = logbook.chart_span(s.series, now)
             if self.probe is not None and not self.span[0] <= self.probe <= self.span[1]:
                 self.probe = None  # the drinks changed and the picked time is off the chart
             self.place_slider()
@@ -410,7 +411,8 @@ class Tonight:
         self.draw()
 
     def draw(self):
-        """The estimate over time, with the 0.05% and 0.08% limits, now and legal to drive."""
+        """The estimate over time over its fast-to-slow range, with the 0.05% and 0.08% limits, now
+        and legal to drive."""
         c = self.chart
         c.root_state.drawing_actions.clear()  # Toga 0.6 has no public way to wipe a canvas
         c.redraw()
@@ -419,9 +421,9 @@ class Tonight:
             return
         series, now, legal = self.plotted
         left, right, top, bottom = CHART_LEFT, w - CHART_RIGHT, 10, h - 20
-        t0, t1 = series[0][0], max(series[-1][0], now)
+        t0, t1 = logbook.chart_span(series, now)
         span = (t1 - t0).total_seconds() or 1
-        ymax = max(0.1, max(b for _, b in series) * 1.15)
+        ymax = max(0.1, max(b for _, b in series[1]) * 1.15)  # slow elimination peaks highest
         font = toga.Font(toga.constants.SYSTEM, 9)
 
         def x(t):
@@ -440,6 +442,13 @@ class Tonight:
             c.fill_style = colour
             c.fill_text(s, tx, ty, font=font, baseline=baseline)
 
+        band = logbook.chart_band(series)
+        c.begin_path()
+        c.move_to(x(band[0][0]), y(band[0][1]))
+        for t, b in band[1:]:
+            c.line_to(x(t), y(b))
+        c.close_path()
+        c.fill(color=BAND)
         line(left, bottom, right, bottom, GREY)
         line(left, top, left, bottom, GREY)
         text("0", 2, bottom, GREY)
@@ -453,9 +462,10 @@ class Tonight:
             line(x(tick), bottom, x(tick), bottom + 4, GREY)
             text(tick.astimezone().strftime("%H:%M"), x(tick) - 14, bottom + 6, GREY, Baseline.TOP)
             tick += step
+        typical = series[0]
         c.begin_path()
-        c.move_to(x(series[0][0]), y(series[0][1]))
-        for t, b in series[::5] + [series[-1]]:
+        c.move_to(x(typical[0][0]), y(typical[0][1]))
+        for t, b in logbook.chart_line(typical):
             c.line_to(x(t), y(b))
         c.stroke(color=BLUE, line_width=2)
         if legal and t0 <= legal <= t1:
@@ -468,7 +478,7 @@ class Tonight:
             t = self.marked
             line(x(t), top, x(t), bottom, PROBE, width=2)
             c.begin_path()
-            c.arc(x(t), y(bac.bac_at(series, t)), 4)
+            c.arc(x(t), y(bac.bac_at(typical, t)), 4)
             c.fill(color=PROBE)
 
 
