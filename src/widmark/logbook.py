@@ -27,7 +27,12 @@ HEIGHT_CM = (100, 250)
 # How much you usually drink picks your elimination rate: regular heavy drinking clears alcohol
 # faster. The rates are sourced (see bac.ELIM_RATES), but the link from a weekly band to a rate
 # is a rough rule of thumb: Jones gives no rate for light drinkers, so slow is the fasting low end.
-DRINKER_LEVELS = {"light": "slow", "moderate": "typical", "heavy": "fast"}  # lightest first
+# "very heavy" is the same weekly drinking as heavy, without the conditions that slow elimination:
+# Jokipii (1951) found cirrhosis, hepatitis, diabetes and obesity barely changed the rate, but
+# portal hypertension and malnutrition put it under 0.010, below even a light drinker's. So it
+# means heavy drinking and a liver that isn't holding it back, not heavier drinking than heavy.
+DRINKER_LEVELS = {"light": "slow", "moderate": "typical",
+                  "heavy": "fast", "very heavy": "very_fast"}  # lightest first
 DEFAULT_LEVEL = "moderate"
 LIGHT_MAX_WEEKLY = 4  # standard drinks in a usual week
 # NZ low-risk drinking advice, standard drinks a week (info.health.nz, December 2026).
@@ -171,7 +176,9 @@ def drinker_guide(sex):
     return (f"Standard drinks in a usual week: light up to {LIGHT_MAX_WEEKLY}, moderate "
             f"{LIGHT_MAX_WEEKLY + 1} to {limit} (NZ's low-risk limit for {'men' if sex == 'male' else 'women'}), "
             f"heavy more than {limit}. Regular heavy drinking clears alcohol faster: light is estimated at "
-            f"{rate['light']:.3f}% an hour, moderate {rate['moderate']:.3f}%, heavy {rate['heavy']:.3f}%.")
+            f"{rate['light']:.3f}% an hour, moderate {rate['moderate']:.3f}%, heavy {rate['heavy']:.3f}%. "
+            f"Very heavy ({rate['very heavy']:.3f}%) is heavy drinking with nothing slowing it down: pick it "
+            f"only if you have no liver, thyroid or nutrition problem, and expect the earliest times of all.")
 
 
 def estimate(profile, log):
@@ -210,7 +217,7 @@ def legal_to_drive(estimate, age, now=None):
         return f"{bac.fmt(time)} ({'in ' + wait if now else wait + ' after your first drink'})"
 
     later = [(k, lt) for k, lt in ((k, bac.time_below(s, limit)) for k, s in estimate.lighter()) if not passed(lt)]
-    later_text = " and ".join(f"{at(lt)} for a {k} drinker" for k, lt in later)
+    later_text = and_list(f"{at(lt)} for a {k} drinker" for k, lt in later)
     if passed(t) and not later:
         return t, f"Legal to drive {when}: under {what}", GREEN
     if passed(t):
@@ -221,6 +228,12 @@ def legal_to_drive(estimate, age, now=None):
 def bac_colour(b):
     """RED from the 0.08% criminal limit, ORANGE from the 0.05% adult limit, else "" (the default colour)."""
     return RED if b >= 0.08 else ORANGE if b >= 0.05 else ""
+
+
+def and_list(items):
+    """"a", "a and b", "a, b and c": readable now that four levels can be listed at once."""
+    items = list(items)
+    return " and ".join(filter(None, [", ".join(items[:-1]), items[-1]])) if items else ""
 
 
 def chart_levels(estimate, hidden=()):
@@ -250,7 +263,7 @@ def chart_legend(estimate, hidden=()):
     """What the chart's lines are: yours bold, the other drinker levels drawn faint."""
     levels = chart_levels(estimate, hidden)
     i = levels.index(estimate.level)
-    faint = [f"{' and '.join(ks)} {where}" for ks, where in ((levels[:i], "above"), (levels[i + 1:], "below")) if ks]
+    faint = [f"{and_list(ks)} {where}" for ks, where in ((levels[:i], "above"), (levels[i + 1:], "below")) if ks]
     return f"Bold line: you, a {estimate.level} drinker." + (f" Faint: {', '.join(faint)}." if faint else "")
 
 

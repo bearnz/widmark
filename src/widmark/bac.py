@@ -27,7 +27,14 @@ WIDMARK_R = {"male": 0.68, "female": 0.55}  # body water distribution ratio
 # Alcohol Alcohol 27:641-647, PMID 1292437: 20 alcoholics in detox averaged 0.023 (0.013-0.036),
 # so fast stops at 0.020 rather than an alcoholic's rate: some clear slower than average and a
 # higher rate would bring "legal to drive" forward.
-ELIM_RATES = {"fast": 0.020, "typical": 0.015, "slow": 0.010}
+# The 0.025-0.035 band is a state, not a person: Jones's own table (Biochemical and Physiological
+# Research on Alcohol, ch. 3, table 3.7) limits it to alcoholics and binge drinkers in detox above
+# 3.5 g/L (0.35% BAC), which for an 80 kg man is ~19 standard drinks on board at once, far beyond
+# anything this app models. Keiding (1983) let alcoholics dry out for two days, gave a moderate
+# dose, and measured 0.010-0.020 again: the induced CYP2E1 goes once it is no longer metabolising
+# alcohol. very_fast is therefore the top of Jones's "rapid" band (0.015-0.025, regular drinkers in
+# the fed state with a starting BAC), not the ultra-rapid band above it.
+ELIM_RATES = {"very_fast": 0.025, "fast": 0.020, "typical": 0.015, "slow": 0.010}
 ABSORB_MINUTES = 45
 ABSORB_MINUTES_FOOD = 90
 BLOOD_WATER_FRACTION = 0.8  # links Watson body water to Widmark r
@@ -266,6 +273,7 @@ def simulate(drinks, weight_kg, r, elim_per_hour):
 
     Each drink is absorbed at a steady rate over its own absorb_minutes; the body
     clears a fixed elim_per_hour whenever BAC is above zero.
+    Elimination slows below 0.02% (Hoiseth 2016), so the zero time, which only matters under 20, is early.
     """
     if elim_per_hour <= 0 or any(d.absorb_minutes < 1 for d in drinks):
         raise ValueError("elimination rate must be positive and absorption at least 1 minute")

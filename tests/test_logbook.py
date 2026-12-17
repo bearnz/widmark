@@ -190,7 +190,7 @@ class LegalToDriveTest(unittest.TestCase):
 
 class DrinkerLevelTest(unittest.TestCase):
     def test_levels_map_to_elimination_rates_lightest_first(self):
-        self.assertEqual(list(logbook.DRINKER_LEVELS), ["light", "moderate", "heavy"])
+        self.assertEqual(list(logbook.DRINKER_LEVELS), ["light", "moderate", "heavy", "very heavy"])
         rates = [bac.ELIM_RATES[v] for v in logbook.DRINKER_LEVELS.values()]
         self.assertEqual(rates, sorted(rates))  # heavier drinkers clear alcohol faster
 
@@ -214,17 +214,20 @@ class DrinkerLevelTest(unittest.TestCase):
     def test_legend_says_which_line_is_yours(self):
         est = LegalToDriveTest().estimate(30)
         self.assertEqual(logbook.chart_legend(est),
-                         "Bold line: you, a moderate drinker. Faint: light above, heavy below.")
+                         "Bold line: you, a moderate drinker. Faint: light above, heavy and very heavy below.")
         est.level = "heavy"
-        self.assertEqual(logbook.chart_legend(est), "Bold line: you, a heavy drinker. Faint: light and moderate above.")
-        self.assertEqual(logbook.chart_legend(est, ["light"]), "Bold line: you, a heavy drinker. Faint: moderate above.")
-        self.assertEqual(logbook.chart_legend(est, ["light", "moderate"]), "Bold line: you, a heavy drinker.")
+        self.assertEqual(logbook.chart_legend(est),
+                         "Bold line: you, a heavy drinker. Faint: light and moderate above, very heavy below.")
+        self.assertEqual(logbook.chart_legend(est, ["light", "very heavy"]),
+                         "Bold line: you, a heavy drinker. Faint: moderate above.")
+        self.assertEqual(logbook.chart_legend(est, ["light", "moderate", "very heavy"]), "Bold line: you, a heavy drinker.")
 
     def test_hidden_lines_leave_the_chart_but_yours_never_does(self):
         est = LegalToDriveTest().estimate(60, "heavy")
-        self.assertEqual(logbook.chart_levels(est), ["light", "moderate", "heavy"])
-        self.assertEqual(logbook.chart_levels(est, ["light"]), ["moderate", "heavy"])
-        self.assertEqual(logbook.chart_levels(est, ["light", "moderate", "heavy"]), ["heavy"])
+        self.assertEqual(logbook.chart_levels(est), ["light", "moderate", "heavy", "very heavy"])
+        self.assertEqual(logbook.chart_levels(est, ["light"]), ["moderate", "heavy", "very heavy"])
+        # Yours is drawn even when every level is hidden.
+        self.assertEqual(logbook.chart_levels(est, list(logbook.DRINKER_LEVELS)), ["heavy"])
         now = est.own[0][0]
         # The chart ends where the slowest line drawn is back to zero, and is as tall as the highest.
         self.assertEqual(logbook.chart_span(est, now)[1], est.by_level["light"][-1][0])
