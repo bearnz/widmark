@@ -266,8 +266,17 @@ class Tonight:
     def __init__(self, app):
         self.app = app
         self.headline = toga.Label("", font_size=22, font_weight="bold")
-        self.legal = toga.Label("", font_weight="bold")
+        self.legal_cap = toga.Label("", color=GREY)
+        self.legal = toga.Label("", font_size=16, font_weight="bold")
         self.details = toga.Label("")
+        # The levels lighter than yours, one row each: they clear slower, so their times are later.
+        # Built once (three at most) and filled in, as refresh runs every tick.
+        self.lighter_cap = toga.Label("If you clear slower", font_weight="bold")
+        header = self.level_row(color=GREY)
+        for label, text in zip(header.children, ("", "Now", "Legal to drive")):
+            label.text = text
+        self.lighter_rows = [self.level_row() for _ in range(len(logbook.DRINKER_LEVELS) - 1)]
+        self.lighter_box = toga.Box(direction="column", gap=4, children=[self.lighter_cap, header, *self.lighter_rows])
         self.roadside_on = toga.Switch("Roadside check, if stopped now", value=app.data["roadside_check"],
                                        on_change=self.roadside_changed)
         self.stop_headline = toga.Label("", font_weight="bold")
@@ -298,8 +307,8 @@ class Tonight:
         # shape of the night, what you drank. The chart's tile goes once there's nothing to plot.
         self.chart_tile = tile(self.chart, self.probe_box)
         body = toga.Box(direction="column", margin=12, gap=10, children=[
-            tile(self.headline, self.legal),
-            tile(self.details),
+            tile(self.headline, self.legal_cap, self.legal),
+            tile(self.details, self.lighter_box),
             tile(self.roadside_on, self.stop_headline, self.stop_details),
             self.chart_tile,
             self.disclaimer,
@@ -312,6 +321,34 @@ class Tonight:
         """Wrap for a label inside a tile: all of this tab's text but the disclaimer."""
         return self.app.wrap(text, scale, TILE_WRAP)
 
+    @staticmethod
+    def level_row(**style):
+        """A row of the lighter levels' table: level, BAC, legal to drive. Its labels are short
+        enough not to need wrapping."""
+        return toga.Box(direction="row", gap=8, children=[
+            toga.Label("", flex=2, **style), toga.Label("", flex=2, **style), toga.Label("", flex=4, **style)])
+
+    def show_lighter(self, s, now):
+        """Fill the lighter levels' table from Summary s, or hide it when there are none."""
+        show(self.lighter_box, bool(s.lighter))
+        rows = self.lighter_rows
+        for row, level in zip(rows, s.lighter + [None] * len(rows)):
+            show(row, level is not None)
+            if level:
+                name, b, legal = row.children
+                name.text = level.level.capitalize()
+                b.text = f"{level.bac:.3f}%"
+                paint(b, logbook.bac_colour(level.bac))
+                legal.text, colour = self.until(level.legal, now)
+                paint(legal, colour)
+
+    @staticmethod
+    def until(legal, now):
+        """(text, colour) for when you're legal to drive: a time and the wait for it, or Now."""
+        if legal is None or legal <= now:
+            return "Now", logbook.GREEN
+        return f"{bac.fmt(legal)}, in {logbook.time_until(legal, now)}", logbook.RED
+
     def refresh(self):
         app, data = self.app, self.app.data
         now = bac.now_local()
@@ -319,10 +356,16 @@ class Tonight:
         s = logbook.summarise(data["profile"], log, now)
         self.headline.text = s.headline
         paint(self.headline, s.colour)
-        self.legal.text = self.wrap(s.legal_text, BOLD)
-        paint(self.legal, s.legal_colour)
-        show(self.legal, bool(s.legal_text))
-        self.details.text = self.wrap(s.details)
+        # Your own legal time big; the lighter levels' later ones go in their table below.
+        show(self.legal_cap, bool(s.series))
+        show(self.legal, bool(s.series))
+        if s.series:
+            age = data["profile"].get("age")
+            self.legal_cap.text = self.wrap(f"Legal to drive: under {logbook.limit_words(age)}")
+            self.legal.text, colour = self.until(s.legal_time, now)
+            paint(self.legal, colour)
+        self.details.text = self.wrap(s.about or s.details)
+        self.show_lighter(s, now)
         self.disclaimer.text = app.wrap(DISCLAIMER)
         self.show_roadside(self.stop_headline, self.stop_details, s.roadside_bac, note=[ROADSIDE_NOTE])
         self.plotted = (s.series, now, s.legal_time) if s.series else None

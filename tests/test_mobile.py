@@ -145,7 +145,10 @@ class MobileTest(unittest.TestCase):
         self.assertEqual([(e["name"], e["unit"], e["ml"]) for e in log], [("Test Lager", "pint", 568)])
         s = logbook.summarise(PROFILE, log, NOW)
         self.assertEqual(app.tonight.headline.text, s.headline)
-        self.assertEqual(app.tonight.legal.text.replace("\n", " "), s.legal_text)
+        self.assertEqual(app.tonight.legal.text, app.tonight.until(s.legal_time, NOW)[0])
+        rows = [[label.text for label in row.children] for row in app.tonight.lighter_rows
+                if row.style.display != "none"]
+        self.assertEqual([r[:2] for r in rows], [[x.level.capitalize(), f"{x.bac:.3f}%"] for x in s.lighter])
         self.assertIn("Roadside", app.tonight.roadside_on.text)
         self.assertNotEqual(app.tonight.stop_headline.style.display, "none")
         self.assertEqual(app.tonight.chart_tile.style.display, "pack")

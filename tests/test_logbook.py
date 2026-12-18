@@ -390,6 +390,25 @@ class SummariseTest(unittest.TestCase):
         light = logbook.summarise({**self.PROFILE, "drinker": "light"}, log, NOW)
         self.assertNotIn("lighter drinker", light.details)
         self.assertNotIn("heavy", light.details + light.legal_text)  # a heavier drinker's numbers are no use to them
+        self.assertEqual(light.lighter, [])
+
+    def test_lighter_levels_come_as_rows_for_a_table(self):
+        log = [self.pint(NOW - timedelta(minutes=90)), self.pint(NOW - timedelta(minutes=60))]
+        heavy = logbook.summarise({**self.PROFILE, "drinker": "heavy"}, log, NOW)
+        moderate = logbook.summarise(self.PROFILE, log, NOW)
+        self.assertEqual([r.level for r in heavy.lighter], ["moderate", "light"])  # nearest first
+        self.assertEqual(heavy.lighter[0].bac, moderate.roadside_bac)
+        self.assertEqual(heavy.lighter[0].legal, moderate.legal_time)
+        self.assertTrue(heavy.details.startswith(heavy.about + "\n"))
+        self.assertIn("as a heavy drinker", heavy.about)
+        plan = logbook.summarise({**self.PROFILE, "drinker": "heavy"}, log, NOW, planning=True)
+        self.assertEqual(plan.lighter[0].bac, max(b for _, b in plan.series.by_level["moderate"]))  # a plan's peak
+
+    def test_limit_words_and_waits(self):
+        self.assertEqual(logbook.limit_words(19), "zero, the limit under 20")
+        self.assertEqual(logbook.limit_words(30), "the 0.05% adult limit")
+        self.assertIn("assuming you're 20 or over", logbook.limit_words(None))
+        self.assertEqual(logbook.time_until(NOW + timedelta(minutes=170, seconds=1), NOW), "2h51m")  # rounded up
 
     def test_chart_covers_every_level(self):
         log = [self.pint(NOW - timedelta(minutes=40)), self.pint(NOW - timedelta(minutes=20))]

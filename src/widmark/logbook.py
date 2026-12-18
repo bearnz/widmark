@@ -9,7 +9,7 @@ import json
 import math
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -203,8 +203,7 @@ def legal_to_drive(estimate, age, now=None):
     hasn't happened yet) from the first drink. time is None if never over the limit.
     """
     limit = roadside.legal_limit(age)
-    what = "zero, the limit under 20" if not limit else (
-        f"the {limit:.2f}% adult limit" + (" (assuming you're 20 or over)" if age is None else ""))
+    what = limit_words(age)
     t = bac.time_below(estimate.own, limit)
     when = "now" if now is not None else "the whole time"
 
@@ -212,8 +211,7 @@ def legal_to_drive(estimate, age, now=None):
         return time is None or (now is not None and time <= now)
 
     def at(time):
-        # Rounded up, so the wait never ends before the clock time shown.
-        wait = format_duration(math.ceil((time - (now or estimate.own[0][0])) / bac.MINUTE))
+        wait = time_until(time, now or estimate.own[0][0])
         return f"{bac.fmt(time)} ({'in ' + wait if now else wait + ' after your first drink'})"
 
     later = [(k, lt) for k, lt in ((k, bac.time_below(s, limit)) for k, s in estimate.lighter()) if not passed(lt)]
@@ -223,6 +221,18 @@ def legal_to_drive(estimate, age, now=None):
     if passed(t):
         return t, f"Probably legal to drive {when}, under {what}, but not until {later_text}", ORANGE
     return t, f"Legal to drive again from about {at(t)}" + (f", or {later_text}" if later else ""), RED
+
+
+def limit_words(age):
+    """The NZ limit for age, as legal_to_drive says it."""
+    limit = roadside.legal_limit(age)
+    return "zero, the limit under 20" if not limit else (
+        f"the {limit:.2f}% adult limit" + (" (assuming you're 20 or over)" if age is None else ""))
+
+
+def time_until(time, start):
+    """'2h50m': from start to time, rounded up so the wait never ends before the clock time shown."""
+    return format_duration(math.ceil((time - start) / bac.MINUTE))
 
 
 def bac_colour(b):
@@ -275,11 +285,21 @@ def at_time(estimate, t):
 
 
 @dataclass
+class LevelRow:
+    """One lighter drinker level's numbers, for an app that sets them out as a table."""
+    level: str
+    bac: float  # now, or a plan's peak
+    legal: datetime | None  # back under the limit for your age; None if never over it
+
+
+@dataclass
 class Summary:
     """The estimate for a session, worded the same way in every app.
 
     roadside_bac is the BAC the roadside check is about (now, or a plan's peak), None when
-    there's nothing to check yet. The rest after details is None until there are drinks.
+    there's nothing to check yet. The rest after details is None (or empty) until there are
+    drinks. about is the first lines of details, the drinks and how fast you clear them, and
+    lighter the levels lighter than yours, nearest first: the phone shows those apart.
     """
     headline: str
     colour: str  # "" for the default text colour
@@ -290,6 +310,8 @@ class Summary:
     series: Estimate | None = None
     legal_time: datetime | None = None
     peak_time: datetime | None = None
+    about: str = ""
+    lighter: list[LevelRow] = field(default_factory=list)
 
 
 def summarise(profile, log, now, planning=False):
@@ -329,8 +351,10 @@ def summarise(profile, log, now, planning=False):
             lines.append(f"Below {th:.2f}%: {bac.fmt(t)}")
     lighter = for_lighter(est, lambda s: bac.fmt(s[-1][0]))
     lines.append(f"Zero: {bac.fmt(series[-1][0])}" + (f"  ({lighter})" if lighter else ""))
+    rows = [LevelRow(k, max(b for _, b in s) if planning else bac.bac_at(s, now), bac.time_below(s, limit))
+            for k, s in est.lighter()]
     return Summary(headline, bac_colour(shown), "\n".join(lines), shown, legal_text, legal_colour,
-                   est, legal, peak_t)
+                   est, legal, peak_t, "\n".join(lines[:2]), rows)
 
 
 def check_profile(sex, age, weight, height, drinker=DEFAULT_LEVEL):
