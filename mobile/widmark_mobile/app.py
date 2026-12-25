@@ -31,7 +31,9 @@ TILE_WRAP = 32 + 2 * TILE_PAD  # text inside a tile wraps narrower by that margi
 CHART_LEFT, CHART_RIGHT = 34, 22  # the chart's room either side of its time axis
 LABEL_PX = 34  # the room a "00:00" label needs on the time axis, at font size 9
 SLIDER_INSET = 22  # how far in from its sides a Material slider's thumb travels (measured on the phone)
-EDIT, MEAL, REMOVE, ANOTHER = "✎", "🍔", "−", "+"  # the buttons on each logged drink
+REMOVE, EDIT, MEAL, ANOTHER = "−", "✎", "🍔", "+"  # the buttons on each logged drink
+MEAL_ON, REMOVE_ARMED = "#ffd54f", "#e53935"  # their highlights: had with a meal, tap again to remove
+REMOVE_SECONDS = 4  # how long a tapped - waits for the second tap
 # Left alone, a Material button is at least 88 wide, and four of those don't fit across a tile. Its
 # text has 24 of padding either side, so this leaves an icon 24.
 ICON_BUTTON = {"width": 72, "font_size": 13, "font_weight": "bold"}
@@ -306,6 +308,7 @@ class Tonight:
         self.disclaimer = toga.Label("", color=GREY)
         self.log_box = toga.Box(direction="column", gap=10)
         self.clear_button = toga.Button("Clear all", on_press=self.clear_all)
+        self.removing = None  # the - button waiting for its second tap, and the task that gives up on it
         self.logged = None  # the log and width the rows were built for, to rebuild them only when one changes
         # One tile per thing you'd look for: where you are, the session's numbers, the law, the
         # shape of the night, what you drank. The chart's tile goes once there's nothing to plot.
@@ -440,6 +443,7 @@ class Tonight:
             self.app.save()
 
     def show_log(self, log):
+        self.keep()
         self.log_box.clear()
         if not log:
             self.log_box.add(toga.Label("No drinks yet.", color=GREY))
@@ -447,13 +451,18 @@ class Tonight:
             when = f"{bac.fmt(logbook.entry_time(entry))} · {logbook.entry_grams(entry):.0f} g alcohol"
             if entry["count"] > 1:
                 when += f" · {entry['count']} drinks"
+            meal = toga.Button(MEAL, on_press=lambda w, e=entry: self.toggle_meal(e), **ICON_BUTTON)
+            if entry.get("food"):
+                meal.style.background_color = MEAL_ON
             self.log_box.add(toga.Box(direction="column", children=[
                 toga.Label(self.wrap(logbook.describe(entry))),
                 toga.Label(when, color=GREY),
                 toga.Box(direction="row", gap=8, children=[
-                    toga.Button(icon, on_press=lambda w, e=entry, act=act: act(e), **ICON_BUTTON)
-                    for icon, act in ((EDIT, self.edit), (MEAL, self.toggle_meal),
-                                      (REMOVE, self.remove), (ANOTHER, self.another))]),
+                    toga.Button(REMOVE, on_press=lambda w, e=entry: self.remove(e, w), **ICON_BUTTON),
+                    toga.Button(EDIT, on_press=lambda w, e=entry: self.edit(e), **ICON_BUTTON),
+                    meal,
+                    toga.Button(ANOTHER, on_press=lambda w, e=entry: self.another(e), **ICON_BUTTON),
+                ]),
             ]))
         show(self.clear_button, bool(log))
 
@@ -475,9 +484,29 @@ class Tonight:
         entry["food"] = not entry.get("food")
         self.app.save()
 
-    def remove(self, entry):
+    def remove(self, entry, button):
+        """Highlight a drink's - on the first tap, and remove the drink on a second one soon after."""
+        armed = self.removing and self.removing[0]
+        self.keep()
+        if armed is not button:
+            button.style.background_color = REMOVE_ARMED
+            # A task, as Toga 0.6's Android loop doesn't wake up for a call_later made in a button press.
+            self.removing = button, self.app.loop.create_task(self.give_up())
+            return
         self.app.data["log"] = [e for e in self.app.data["log"] if e is not entry]
         self.app.save()
+
+    async def give_up(self):
+        await asyncio.sleep(REMOVE_SECONDS)
+        self.keep()
+
+    def keep(self):
+        """Put back a - waiting for its second tap, if there is one."""
+        if self.removing:
+            button, task = self.removing
+            task.cancel()
+            del button.style.background_color
+            self.removing = None
 
     async def clear_all(self, button, **kw):
         if await self.app.main_window.dialog(toga.ConfirmDialog("Clear all", "Remove every logged drink?")):

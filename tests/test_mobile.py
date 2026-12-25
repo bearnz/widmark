@@ -4,6 +4,7 @@ Skipped unless toga and toga-dummy are installed. Run them with `android test`, 
 
     uv run --no-project --python 3.12 --with toga-core==0.6.0 --with toga-dummy==0.6.0 python -m unittest tests.test_mobile
 """
+import asyncio
 import json
 import os
 import sys
@@ -42,6 +43,11 @@ def flat(text):
     return " ".join(text.split())
 
 
+def colour(text):
+    """A colour as Toga keeps it in a style."""
+    return toga.Box(background_color=text).style.background_color
+
+
 @unittest.skipIf(toga is None, "needs toga-core and toga-dummy (android test)")
 class MobileTest(unittest.TestCase):
     def start(self, state=None, catalogue=CATALOGUE):
@@ -66,6 +72,11 @@ class MobileTest(unittest.TestCase):
 
     def saved(self):
         return json.loads(self.state.read_text(encoding="utf-8"))
+
+    def button(self, row, icon):
+        """The button showing icon on a drink in the log (row 0 is the newest)."""
+        buttons = self.app.tonight.log_box.children[row].children[2].children
+        return next(b for b in buttons if b.text == icon)
 
     def add(self, drink, **form):
         """Fill in step 2 of Add a drink for `drink` (a name, or a custom search) and press Add."""
@@ -282,12 +293,17 @@ class MobileTest(unittest.TestCase):
         app = self.start({"profile": PROFILE})
         self.add("Test Lager", when="1h ago")
         self.add("Test Lager", when="now")
-        newest = app.tonight.log_box.children[0]
-        edit, meal, remove, another = newest.children[2].children
-        self.assertEqual([b.text for b in (edit, meal, remove, another)], ["✎", "🍔", "−", "+"])
-        meal.on_press()
+        self.assertEqual([b.text for b in app.tonight.log_box.children[0].children[2].children],
+                         ["−", "✎", "🍔", "+"])
+        plain = self.button(0, "🍔").style.background_color
+        self.button(0, "🍔").on_press()
         self.assertEqual([e["food"] for e in self.saved()["log"]], [False, True])
-        app.tonight.log_box.children[0].children[2].children[2].on_press()
+        self.assertEqual(self.button(0, "🍔").style.background_color, colour(mobile.MEAL_ON))
+        self.assertEqual(self.button(1, "🍔").style.background_color, plain)
+        self.button(0, "🍔").on_press()
+        self.assertEqual(self.button(0, "🍔").style.background_color, plain)
+        self.button(0, "−").on_press()
+        self.button(0, "−").on_press()
         self.assertEqual(len(self.saved()["log"]), 1)
 
         async def yes(dialog):
@@ -297,12 +313,38 @@ class MobileTest(unittest.TestCase):
         self.assertEqual(self.saved()["log"], [])
         self.assertEqual(app.tonight.clear_button.style.display, "none")
 
+    def test_removing_takes_a_second_tap_on_the_same_drink(self):
+        app = self.start({"profile": PROFILE})
+        self.add("Test Lager", when="1h ago")
+        self.add("Test Gin", when="now")
+        gin, lager = self.button(0, "−"), self.button(1, "−")
+        plain = gin.style.background_color
+
+        def armed():
+            return [b.style.background_color == colour(mobile.REMOVE_ARMED) for b in (gin, lager)]
+        gin.on_press()
+        self.assertEqual(armed(), [True, False])
+        app.tonight.refresh()  # the tick doesn't forget the first tap
+        self.assertEqual(armed(), [True, False])
+        lager.on_press()  # another drink's - starts again on that one
+        self.assertEqual(armed(), [False, True])
+        self.assertEqual(gin.style.background_color, plain)
+        self.assertEqual(len(self.saved()["log"]), 2)
+        lager.on_press()
+        self.assertEqual([e["name"] for e in self.saved()["log"]], ["Test Gin"])
+
+        with mock.patch.object(mobile, "REMOVE_SECONDS", 0):
+            self.button(0, "−").on_press()
+            self.run_async(asyncio.sleep(0.05))  # too slow: it's back to needing two
+        self.assertEqual(self.button(0, "−").style.background_color, plain)
+        self.button(0, "−").on_press()
+        self.assertEqual(len(self.saved()["log"]), 1)
+
     def test_another_one_logs_the_same_drink_now(self):
         app = self.start({"profile": PROFILE})
         self.add("Test Lager", unit="pint (568 ml)", qty=2, over="30 min", when="2h ago", food=True)
         self.add("Test Gin", when="1h ago")
-        pints = app.tonight.log_box.children[1]  # newest first
-        pints.children[2].children[3].on_press()
+        self.button(1, "+").on_press()  # the pints
         log = self.saved()["log"]
         self.assertEqual([(e["name"], e["count"]) for e in log],
                          [("Test Lager", 2), ("Test Gin", 1), ("Test Lager", 1)])
@@ -312,8 +354,7 @@ class MobileTest(unittest.TestCase):
 
     def edit(self, index, **form):
         """Press Edit on the log's entry at index (oldest first), change the form and save."""
-        rows = self.app.tonight.log_box.children  # newest first
-        rows[len(rows) - 1 - index].children[2].children[0].on_press()
+        self.button(len(self.app.tonight.log_box.children) - 1 - index, "✎").on_press()
         for name, value in form.items():
             getattr(self.app.serve, name).value = value
         self.run_async(self.app.serve.add(None))
@@ -322,7 +363,7 @@ class MobileTest(unittest.TestCase):
         app = self.start({"profile": PROFILE})
         self.add("Test Lager", unit="pint (568 ml)", qty=3, over="1h30m", when="9pm", food=True)
         self.add("Test Lager", when="now")
-        app.tonight.log_box.children[1].children[2].children[0].on_press()  # the 9pm pints
+        self.button(1, "✎").on_press()  # the 9pm pints
         serve = app.serve
         self.assertIs(app.main_window.content, serve.root)
         self.assertEqual(serve.title.text.replace("\n", " "), "Edit: Test Lager (5%)")
@@ -458,10 +499,12 @@ class MobileTest(unittest.TestCase):
         t = app.tonight
         t.slider.value = 1  # the end of the chart, after the second pint wears off
         self.assertIsNotNone(t.probe)
-        t.remove(app.data["log"][1])
+        self.button(0, "−").on_press()  # the newer drink, on the second tap
+        self.button(0, "−").on_press()
         self.assertEqual((t.probe, t.marked), (None, NOW))
         t.slider.value = 0.5
-        t.remove(app.data["log"][0])
+        self.button(0, "−").on_press()
+        self.button(0, "−").on_press()
         self.assertIsNone(t.probe)
         self.assertEqual(t.chart_tile.style.display, "none")  # no drinks, no chart
 

@@ -123,8 +123,9 @@ estimate only: never use it to decide whether you're fit to drive.
 ## Android app
 
 `mobile/widmark_mobile/` is a Toga phone app covering the Current session tab:
-profile, drink picker, log (each drink has icon buttons: ✎ edit, 🍔 with/without
-a meal, − remove, + another one now; and Clear all), the estimate and
+profile, drink picker, log (each drink has icon buttons: − remove, on a second tap
+within 4 seconds, ✎ edit, 🍔 with/without a meal, highlighted when with, + another
+one now; and Clear all), the estimate and
 chart and its slider, legal to drive and the roadside check. Plan a session is
 desktop-only so far. Edit opens a drink in the serve form; one no longer in
 the list keeps its name and serve (the desktop edits it as a custom drink). Pressing and
@@ -171,6 +172,9 @@ the Python Briefcase runs on, and the repo's 3.15 pin has no Android build.
   and routes it to `Widmark.back`, which on Tonight moves the app to the background
   (`moveTaskToBack`) instead. Toga's tab bar also fires `on_select` before it marks the new tab
   current.
+- Toga 0.6's Android event loop doesn't wake up for a `loop.call_later` made in a button press or
+  other native callback: it runs late, at the next tick (up to 30 s). Use `loop.create_task` and
+  `asyncio.sleep`. Tests on the dummy backend don't show it.
 - A ScrollContainer always holds a HorizontalScrollView, even with
   `horizontal=False`, and it steals a slider's sideways drags (taps still
   work); `keep_drags` fixes that. Setting `Slider.value` in code fires
