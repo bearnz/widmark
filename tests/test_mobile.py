@@ -296,6 +296,21 @@ class MobileTest(unittest.TestCase):
         self.assertEqual(self.saved()["log"], [])
         self.assertEqual(app.tonight.clear_button.style.display, "none")
 
+    def test_another_one_logs_the_same_drink_now(self):
+        app = self.start({"profile": PROFILE})
+        self.add("Test Lager", unit="pint (568 ml)", qty=2, over="30 min", when="2h ago", food=True)
+        self.add("Test Gin", when="1h ago")
+        pints = app.tonight.log_box.children[1]  # newest first
+        button = pints.children[3].children[0]
+        self.assertEqual(button.text, "Another one")
+        button.on_press()
+        log = self.saved()["log"]
+        self.assertEqual([(e["name"], e["count"]) for e in log],
+                         [("Test Lager", 2), ("Test Gin", 1), ("Test Lager", 1)])
+        self.assertEqual((log[2]["unit"], log[2]["ml"], log[2]["food"]), ("pint", 568, True))
+        self.assertEqual(logbook.entry_time(log[2]), NOW)
+        self.assertEqual(len(app.tonight.log_box.children), 3)
+
     def edit(self, index, **form):
         """Press Edit on the log's entry at index (oldest first), change the form and save."""
         rows = self.app.tonight.log_box.children  # newest first

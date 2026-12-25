@@ -337,6 +337,18 @@ class MakeEntryTest(unittest.TestCase):
             self.make(when="in 200h", planning=True)
 
 
+class AnotherTest(unittest.TestCase):
+    def test_one_more_of_the_same_drink_now(self):
+        now = datetime(2026, 12, 5, 23, 0).astimezone()
+        pour = {"name": "Gin", "abv": 40.0, "unit": "poured", "ml": 30, "mixer": 150, "food": True,
+                "count": 3, "spread_minutes": 60, "time": (now - timedelta(hours=2)).isoformat()}
+        before = dict(pour)
+        self.assertEqual(logbook.another(pour, now),
+                         {"name": "Gin", "abv": 40.0, "unit": "poured", "ml": 30, "mixer": 150, "food": True,
+                          "count": 1, "time": now.isoformat()})
+        self.assertEqual(pour, before)
+
+
 class SummariseTest(unittest.TestCase):
     PROFILE = {"sex": "male", "weight": 80}
 

@@ -452,6 +452,14 @@ def make_entry(drink, serve, search, qty, over, when, food, now, planning=False,
     return entry
 
 
+def another(entry, now):
+    """One more of a logged drink, had now: the same drink, serve, ABV and meal. Just the one,
+    even if entry was for several."""
+    again = {**entry, "count": 1, "time": now.isoformat()}
+    again.pop("spread_minutes", None)
+    return again
+
+
 def suggested_over(count):
     """What Over suggests for count drinks: one every PACE_MINUTES ("" for a single drink)."""
     return format_duration((count - 1) * PACE_MINUTES) if count > 1 else ""

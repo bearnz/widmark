@@ -452,6 +452,9 @@ class Tonight:
                                 on_press=lambda w, e=entry: self.toggle_meal(e)),
                     toga.Button("Remove", on_press=lambda w, e=entry: self.remove(e)),
                 ]),
+                # A row of its own, so a narrow phone can't push it off the side.
+                toga.Box(direction="row", children=[
+                    toga.Button("Another one", on_press=lambda w, e=entry: self.another(e))]),
             ]))
         show(self.clear_button, bool(log))
 
@@ -461,6 +464,13 @@ class Tonight:
         if drink is None and "unit" in entry:  # custom drinks have no unit
             drink = unlisted(entry)
         self.app.serve.open(drink, "" if drink else f"{entry['ml']:g}ml {entry['abv']:g}%", entry)
+
+    def another(self, entry):
+        """Log one more of a drink, had now."""
+        log = self.app.data["log"]
+        log.append(logbook.another(entry, bac.now_local()))
+        log.sort(key=logbook.entry_time)
+        self.app.save()
 
     def toggle_meal(self, entry):
         entry["food"] = not entry.get("food")
