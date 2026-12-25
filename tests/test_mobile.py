@@ -283,7 +283,8 @@ class MobileTest(unittest.TestCase):
         self.add("Test Lager", when="1h ago")
         self.add("Test Lager", when="now")
         newest = app.tonight.log_box.children[0]
-        edit, meal, remove = newest.children[2].children
+        edit, meal, remove, another = newest.children[2].children
+        self.assertEqual([b.text for b in (edit, meal, remove, another)], ["✎", "🍔", "−", "+"])
         meal.on_press()
         self.assertEqual([e["food"] for e in self.saved()["log"]], [False, True])
         app.tonight.log_box.children[0].children[2].children[2].on_press()
@@ -301,9 +302,7 @@ class MobileTest(unittest.TestCase):
         self.add("Test Lager", unit="pint (568 ml)", qty=2, over="30 min", when="2h ago", food=True)
         self.add("Test Gin", when="1h ago")
         pints = app.tonight.log_box.children[1]  # newest first
-        button = pints.children[3].children[0]
-        self.assertEqual(button.text, "Another one")
-        button.on_press()
+        pints.children[2].children[3].on_press()
         log = self.saved()["log"]
         self.assertEqual([(e["name"], e["count"]) for e in log],
                          [("Test Lager", 2), ("Test Gin", 1), ("Test Lager", 1)])
