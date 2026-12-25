@@ -4,10 +4,13 @@ a session on its own tab.
 Your profile, the last 24 hours of drinks and your plan are kept in ~/.widmark/state.json.
 Estimate only: never use it to decide whether you're fit to drive.
 """
+import ctypes
 import os
+import sys
 import tkinter as tk
 import webbrowser
 from datetime import date, timedelta
+from pathlib import Path
 from tkinter import messagebox, simpledialog, ttk
 
 from widmark import bac, roadside
@@ -84,6 +87,7 @@ class App(tk.Tk):
         lock = StateLock(state_path)  # raises AlreadyOpen before any window appears
         super().__init__()
         self._lock = lock
+        use_icon(self)
         self.catalogue_path = catalogue_path
         self.sources = sources
         self.title("Widmark: blood alcohol estimator")
@@ -1048,12 +1052,21 @@ def ask_new_drink(parent, values):
     return NewDrinkDialog(parent, values).result
 
 
+def use_icon(root):
+    """Widmark's icon on root and every window it opens, in place of Tk's feather."""
+    if sys.platform == "win32":  # .ico files are Windows only
+        root.iconbitmap(default=str(Path(__file__).with_name("widmark.ico")))
+
+
 def main():
+    if sys.platform == "win32":  # its own taskbar button, with its own icon, rather than Python's
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("nz.bearnz.widmark")
     move_old_state()
     try:
         window = App()
     except AlreadyOpen as e:
         root = tk.Tk()
+        use_icon(root)
         root.withdraw()
         messagebox.showinfo("Widmark", str(e), parent=root)
         root.destroy()
