@@ -123,7 +123,8 @@ estimate only: never use it to decide whether you're fit to drive.
 ## Android app
 
 `mobile/widmark_mobile/` is a Toga phone app covering the Current session tab:
-profile, drink picker, log (edit, meal toggle, remove, clear), the estimate and
+profile, drink picker, log (edit, meal toggle, remove, clear, and Another one,
+which logs one more of that drink now), the estimate and
 chart and its slider, legal to drive and the roadside check. Plan a session is
 desktop-only so far. Edit opens a drink in the serve form; one no longer in
 the list keeps its name and serve (the desktop edits it as a custom drink). Pressing and
