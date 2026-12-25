@@ -31,7 +31,7 @@ TILE_WRAP = 32 + 2 * TILE_PAD  # text inside a tile wraps narrower by that margi
 CHART_LEFT, CHART_RIGHT = 34, 22  # the chart's room either side of its time axis
 LABEL_PX = 34  # the room a "00:00" label needs on the time axis, at font size 9
 SLIDER_INSET = 22  # how far in from its sides a Material slider's thumb travels (measured on the phone)
-EDIT, MEAL, REMOVE, ANOTHER = "✏️", "🍔", "−", "+"  # the buttons on each logged drink
+EDIT, MEAL, REMOVE, ANOTHER = "✎", "🍔", "−", "+"  # the buttons on each logged drink
 # Left alone, a Material button is at least 88 wide, and four of those don't fit across a tile. Its
 # text has 24 of padding either side, so this leaves an icon 24.
 ICON_BUTTON = {"width": 72, "font_size": 13, "font_weight": "bold"}

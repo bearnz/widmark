@@ -284,7 +284,7 @@ class MobileTest(unittest.TestCase):
         self.add("Test Lager", when="now")
         newest = app.tonight.log_box.children[0]
         edit, meal, remove, another = newest.children[2].children
-        self.assertEqual([b.text for b in (edit, meal, remove, another)], ["✏️", "🍔", "−", "+"])
+        self.assertEqual([b.text for b in (edit, meal, remove, another)], ["✎", "🍔", "−", "+"])
         meal.on_press()
         self.assertEqual([e["food"] for e in self.saved()["log"]], [False, True])
         app.tonight.log_box.children[0].children[2].children[2].on_press()
