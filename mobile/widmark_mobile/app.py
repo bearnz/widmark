@@ -19,8 +19,11 @@ from widmark import bac, list_edits, logbook, roadside
 # Mid-tones, so text and the chart read on Android's light and dark themes alike.
 SHADES = {logbook.GREEN: "#43a047", logbook.ORANGE: "#fb8c00", logbook.RED: "#e53935"}
 LEVEL = {"clear": logbook.GREEN, "infringement": logbook.ORANGE, "court": logbook.RED}
-GREY, BLUE, PROBE = "#8a8a8a", "#42a5f5", "#ab47bc"  # PROBE: the time picked on the chart's slider
-FAINT = "#42a5f559"  # the chart's lines for the other drinker levels: BLUE at 35% opacity
+# AMBER is the icon's, and BLUE its navy lightened until it shows on a dark theme. The buttons and switches
+# get theirs from primary_color in pyproject.toml.
+GREY, BLUE, AMBER = "#8a8a8a", "#5a86b8", "#ffb300"
+FAINT = BLUE + "80"  # the chart's lines for the other drinker levels, at 50% opacity
+FILL = AMBER + "40"  # under your own level's line, at 25%
 CHAR_PX = 6.4  # about how wide a character of label text is, for wrapping long lines (6.0 on the phone)
 BOLD, TITLE = 1.15, 1.8  # how much wider bold and title (16) characters are
 LIST_TITLE, LIST_INDENT = 1.6, 90  # a drink list title's characters, and the room the list keeps left of it
@@ -32,7 +35,7 @@ CHART_LEFT, CHART_RIGHT = 34, 22  # the chart's room either side of its time axi
 LABEL_PX = 34  # the room a "00:00" label needs on the time axis, at font size 9
 SLIDER_INSET = 22  # how far in from its sides a Material slider's thumb travels (measured on the phone)
 REMOVE, EDIT, MEAL, ANOTHER = "−", "✎", "🍔", "+"  # the buttons on each logged drink
-MEAL_ON, REMOVE_ARMED = "#ffd54f", "#e53935"  # their highlights: had with a meal, tap again to remove
+MEAL_ON, REMOVE_ARMED = AMBER, "#e53935"  # their highlights: had with a meal, tap again to remove
 REMOVE_SECONDS = 4  # how long a tapped - waits for the second tap
 # Left alone, a Material button is at least 88 wide, and four of those don't fit across a tile. Its
 # text has 24 of padding either side, so this leaves an icon 24.
@@ -558,6 +561,13 @@ class Tonight:
                 c.line_to(x(t), y(b))
             c.stroke(color=colour, line_width=width)
 
+        own = [(x(t), y(b)) for t, b in logbook.chart_line(estimate.own)]
+        c.begin_path()  # filled under your own level's line, like the icon
+        c.move_to(own[0][0], bottom)
+        for point in own:
+            c.line_to(*point)
+        c.line_to(own[-1][0], bottom)
+        c.fill(color=FILL)
         for level in logbook.chart_levels(estimate, hidden):
             if level != estimate.level:
                 plot(estimate.by_level[level], FAINT, 1.5)
@@ -589,10 +599,11 @@ class Tonight:
             text("now", x(now) + 3, top, GREY, Baseline.TOP)
         if self.marked and t0 <= self.marked <= t1:
             t = self.marked
-            line(x(t), top, x(t), bottom, PROBE, width=2)
+            line(x(t), top, x(t), bottom, BLUE, width=2)
             c.begin_path()
-            c.arc(x(t), y(bac.bac_at(estimate.own, t)), 4)
-            c.fill(color=PROBE)
+            c.arc(x(t), y(bac.bac_at(estimate.own, t)), 5)
+            c.fill(color=AMBER)
+            c.stroke(color=BLUE, line_width=2)
 
 
 class Profile:

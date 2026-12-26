@@ -48,6 +48,12 @@ requires = ["toga-winforms~=0.6.0"]
 requires = ["toga-android~=0.6.0"]
 base_theme = "Theme.Material3.DayNight"
 splash_background_color = "#14304f"  # behind the icon as well as the splash screen
+# Buttons, switches and the slider: the icon's navy, lightened at night so it shows on a dark screen.
+# White text reads on both. app.py has the chart's colours.
+primary_color = {day = "#14304f", night = "#3f6fa3"}
+primary_color_dark = "#0e2238"
+accent_color = {day = "#14304f", night = "#3f6fa3"}
+primary_text_color = "#ffffff"
 build_gradle_dependencies = [
     "com.google.android.material:material:1.13.0",
     "androidx.swiperefreshlayout:swiperefreshlayout:1.1.0",  # Toga's DetailedList (the drink list) needs it
