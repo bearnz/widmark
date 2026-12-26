@@ -24,8 +24,9 @@ from widmark.logbook import (CATALOGUE, CUSTOM_RE, DEFAULT_SERVE_TYPES, GREEN, M
 
 HINT = "#666"
 EDITED = "#b8860b"  # dark yellow: a drink added or edited here and not yet committed
-PROBE = "#7b3fa0"  # the chart's slider marker
-LINE, FAINT = "#2c6fbb", "#b3cbe8"  # the chart's line for your drinker level, and the other levels'
+# The icon's colours (mobile/icons/build_icons.py). Green, orange and red are kept for what a BAC means (logbook.py).
+NAVY, AMBER = "#14304f", "#ffb300"
+FILL, FAINT = "#ffe7b0", "#8a9bb0"  # the chart: under your drinker level's line, and the other levels' lines
 SEARCH_HINT = "Search, or type a custom drink like 500ml 6%"
 NOT_LISTED_HINT = "Not listed? Add to list… saves it for next time"
 
@@ -88,6 +89,7 @@ class App(tk.Tk):
         super().__init__()
         self._lock = lock
         use_icon(self)
+        use_palette(self)
         self.catalogue_path = catalogue_path
         self.sources = sources
         self.title("Widmark: blood alcohol estimator")
@@ -416,7 +418,8 @@ class Session(ttk.Frame):
         # is too short for the form it's the list that gets shorter, not the rows under it.
         lower = ttk.Frame(box)
         lower.pack(side="bottom", fill="x")
-        self.listbox = tk.Listbox(box, height=12, width=44, exportselection=False)
+        self.listbox = tk.Listbox(box, height=12, width=44, exportselection=False,
+                                  selectbackground=NAVY, selectforeground="white")
         self.listbox.pack(fill="both", expand=True, pady=4)
         self.listbox.bind("<<ListboxSelect>>", lambda _: self._show_serve())
         box = lower
@@ -490,7 +493,9 @@ class Session(ttk.Frame):
         ttk.Checkbutton(box, text="With a meal (slower absorption)", variable=self.food).pack(anchor="w", pady=(4, 0))
         row = ttk.Frame(box)
         row.pack(fill="x", pady=(6, 0))
-        self.add_button = ttk.Button(row, text="Add drink", command=self.add_drink)
+        # Not ttk: Windows draws those buttons itself and ignores a colour.
+        self.add_button = tk.Button(row, text="Add drink", command=self.add_drink, relief="flat", font="TkDefaultFont",
+                                    background=AMBER, foreground=NAVY, activebackground=FILL, activeforeground=NAVY)
         self.add_button.pack(side="left", fill="x", expand=True)
         self.cancel_button = ttk.Button(row, text="Cancel edit", command=self.cancel_edit)
         self._qty_changed()
@@ -890,7 +895,7 @@ class Session(ttk.Frame):
         self.chart.delete("all")
         self.probe_row.pack_forget()
         s = summarise(self.app.data["profile"], log, now, self.planning)
-        self.now_label.configure(text=s.headline, foreground=s.colour)
+        self.now_label.configure(text=s.headline, foreground=s.colour or NAVY)
         self.legal_label.configure(text=s.legal_text, foreground=s.legal_colour)
         self.detail_label["text"] = s.details
         self._show_roadside(s.roadside_bac)
@@ -933,9 +938,9 @@ class Session(ttk.Frame):
         b, text = at_time(self._estimate, t)
         c = self.chart
         c.delete("probe")
-        c.create_line(x(t), top, x(t), bottom, fill=PROBE, tags="probe")
-        c.create_oval(x(t) - 3, y(b) - 3, x(t) + 3, y(b) + 3, fill=PROBE, outline=PROBE, tags="probe")
-        self.probe_label.configure(foreground=bac_colour(b), text=text)
+        c.create_line(x(t), top, x(t), bottom, fill=NAVY, tags="probe")
+        c.create_oval(x(t) - 4, y(b) - 4, x(t) + 4, y(b) + 4, fill=AMBER, outline=NAVY, width=1.5, tags="probe")
+        self.probe_label.configure(foreground=bac_colour(b) or NAVY, text=text)
         picked = self.probe is not None
         self.probe_reset.state(["!disabled"] if picked else ["disabled"])
         # The main roadside check already covers now (a plan: its peak), with the law note.
@@ -964,7 +969,7 @@ class Session(ttk.Frame):
             details.pack(anchor="w")
 
     def draw_chart(self, estimate, now, legal=None, hidden=()):
-        """The estimate at your drinker level bold, over the other levels' faint lines."""
+        """The estimate at your drinker level bold and filled, like the icon, with the other levels' lines faint."""
         c = self.chart
         w, h = int(c["width"]), int(c["height"])
         left, right, top, bottom = 44, w - 12, 12, h - 22
@@ -982,6 +987,8 @@ class Session(ttk.Frame):
         def plot(series, colour, width):
             c.create_line(*[v for t, b in chart_line(series) for v in (x(t), y(b))], fill=colour, width=width)
 
+        own = [v for t, b in chart_line(estimate.own) for v in (x(t), y(b))]
+        c.create_polygon(own[0], bottom, *own, own[-2], bottom, fill=FILL)
         for level in chart_levels(estimate, hidden):
             if level != estimate.level:
                 plot(estimate.by_level[level], FAINT, 1.5)
@@ -998,7 +1005,7 @@ class Session(ttk.Frame):
             c.create_line(x(tick), bottom, x(tick), bottom + 4, fill="#999")
             c.create_text(x(tick), bottom + 6, text=tick.astimezone().strftime("%H:%M"), anchor="n", font=small, fill=HINT)
             tick += step
-        plot(estimate.own, LINE, 2.5)
+        plot(estimate.own, NAVY, 2.5)
         if legal and t0 <= legal <= t1:
             c.create_line(x(legal), top, x(legal), bottom, fill=GREEN, dash=(2, 2))
             c.create_text(x(legal) + 3, top + 12, text="legal to drive", anchor="nw", font=small, fill=GREEN)
@@ -1056,6 +1063,13 @@ def use_icon(root):
     """Widmark's icon on root and every window it opens, in place of Tk's feather."""
     if sys.platform == "win32":  # .ico files are Windows only
         root.iconbitmap(default=str(Path(__file__).with_name("widmark.ico")))
+
+
+def use_palette(root):
+    """The icon's navy on box titles and the selected drink in the log."""
+    style = ttk.Style(root)
+    style.configure("TLabelframe.Label", foreground=NAVY)
+    style.map("Treeview", background=[("selected", NAVY)], foreground=[("selected", "white")])
 
 
 def main():
