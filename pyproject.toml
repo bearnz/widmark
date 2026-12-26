@@ -38,6 +38,7 @@ description = "Estimate your blood alcohol over time from the drinks you've had 
 # The shared package ships as it is, drinks.json included (logbook.py looks for it beside itself).
 # Keep the app name widmark_mobile: it is part of the Android app ID, and a new ID is a new app.
 sources = ["mobile/widmark_mobile", "src/widmark"]
+icon = "mobile/icons/widmark"  # drawn by mobile/icons/build_icons.py
 requires = []
 
 [tool.briefcase.app.widmark_mobile.windows]
@@ -46,6 +47,7 @@ requires = ["toga-winforms~=0.6.0"]
 [tool.briefcase.app.widmark_mobile.android]
 requires = ["toga-android~=0.6.0"]
 base_theme = "Theme.Material3.DayNight"
+splash_background_color = "#14304f"  # behind the icon as well as the splash screen
 build_gradle_dependencies = [
     "com.google.android.material:material:1.13.0",
     "androidx.swiperefreshlayout:swiperefreshlayout:1.1.0",  # Toga's DetailedList (the drink list) needs it

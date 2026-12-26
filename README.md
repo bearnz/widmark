@@ -120,6 +120,11 @@ Android only installs an update signed with the same key, and uninstalling wipes
 the phone's saved drinks, so build it from one PC. A drink that isn't listed can be logged
 as a custom one, like `500ml 6%`.
 
+The icon is drawn by `mobile/icons/build_icons.py` (`uv run mobile/icons/build_icons.py`
+rewrites the phone's and the desktop's). `android run` and `android apk` don't pick up
+a changed icon on their own: delete `build/widmark_mobile/android` first, and the next
+build starts afresh with it.
+
 #### Drink list edits from the phone
 
 The phone's drink list is the `drinks.json` it was built with, but it can be
@@ -157,6 +162,7 @@ is the desktop app and the drink list tools.
 | `src/widmark_desktop/phone.py` | Reads the phone's list edits over adb, for Import from phone |
 | `src/widmark_desktop/publish.py` | Turns drink list edits made in the app into a pull request |
 | `mobile/widmark_mobile/` | The Toga phone app (Android, built by `android.bat`) |
+| `mobile/icons/build_icons.py` | Draws the app icon: the phone's PNGs beside it and the desktop's `widmark.ico` |
 
 ## Testing
 
